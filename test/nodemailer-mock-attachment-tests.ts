@@ -128,6 +128,22 @@ describe('remote attachment mocking', () => {
     assert.equal(requests, 0);
   });
 
+  it('rejects a falsy fixture failure once without retrying or recording the message', async () => {
+    let calls = 0;
+    const mailer = library.getMockFor(undefined, {
+      resolveRemoteAttachment: async () => {
+        if (++calls === 1) throw null;
+        return 'unexpected retry';
+      },
+    });
+    const transport = mailer.createTransport({ jsonTransport: true });
+    await assert.rejects(transport.sendMail({ attachments: [{ href: 'https://example.test/file' }] }),
+      (error) => error instanceof Error && error.cause === null);
+    assert.equal(calls, 1);
+    assert.deepEqual(mailer.mock.getSentMail(), []);
+    assert.equal(requests, 0);
+  });
+
   it('requires explicit opt-in to fetch remote attachments', async () => {
     const mailer = library.getMockFor(undefined, { allowRemoteAttachments: true,
       resolveRemoteAttachment: () => { throw new Error('Resolver must be bypassed'); } });
@@ -296,6 +312,32 @@ describe('remote attachment mocking', () => {
         assert.equal(mailer.mock.getSentMail()[0].attachments![1], added);
       }
     }
+    assert.equal(requests, 0);
+  });
+
+  it('renders in-place stream plugin edits without reusing stale attachment metadata or bytes', async () => {
+    const resolved: string[] = [];
+    const mailer = library.getMockFor(undefined, {
+      resolveRemoteAttachment: ({ href }) => { resolved.push(href!); return href!; },
+    });
+    mailer.mock.setUnmockedUsePlugins(true);
+    const transport = mailer.createTransport({ jsonTransport: true });
+    transport.use('stream', (mail, done) => {
+      const [renamed, local, redirected] = mail.data.attachments!;
+      renamed.filename = 'new.txt';
+      delete local.href;
+      local.content = 'inline';
+      redirected.href = 'https://example.test/updated';
+      done();
+    });
+    const sources = ['rename', 'local', 'redirect'].map((name) => 'https://example.test/' + name);
+    const info = await transport.sendMail({ attachments: sources.map((href) => ({ href })) });
+    const attachments = JSON.parse(await output(info)).attachments;
+    assert.equal(attachments[0].filename, 'new.txt');
+    assert.equal(Buffer.from(attachments[0].content, 'base64').toString(), sources[0]);
+    assert.equal(attachments[1].content, 'inline');
+    assert.equal(Buffer.from(attachments[2].content, 'base64').toString(), 'https://example.test/updated');
+    assert.deepEqual(resolved, [...sources, 'https://example.test/updated']);
     assert.equal(requests, 0);
   });
 

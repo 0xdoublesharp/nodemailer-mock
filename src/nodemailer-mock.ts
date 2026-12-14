@@ -790,9 +790,10 @@ export class NodemailerMockMail<Mode extends MockResponseMode = 'legacy'>
       try {
         pending = this.transporter.prepareAttachments(mail);
       } catch (failure) {
-        return callback(failure as Error);
+        return callback(asError(failure, 'Attachment preparation failed'));
       }
-      if (pending) pending.then(() => callback(), callback);
+      if (pending) pending.then(() => callback(),
+        (failure) => callback(asError(failure, 'Attachment preparation failed')));
       else callback();
     });
   }
