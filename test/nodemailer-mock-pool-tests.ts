@@ -223,6 +223,24 @@ describe('offline delivery pool', () => {
     pool.close();
   });
 
+  it('suppresses obsolete idle events even when capacity has returned again', async () => {
+    const pending: (() => void)[] = [];
+    const events: string[] = [];
+    const pool = new MockPool({ maxConnections: 1 }, (event) => events.push(event));
+    const scheduler = nodeMock.method(global, 'queueMicrotask', (callback: () => void) => { pending.push(callback); });
+    try {
+      await pool.run(async () => 1);
+      await pool.run(async () => 2);
+      assert.equal(pending.length, 2);
+      pending[0]();
+      assert.deepEqual(events, []);
+      pending[1]();
+      assert.deepEqual(events, ['idle']);
+    } finally {
+      scheduler.mock.restore();
+    }
+  });
+
   it('ignores stale rate callbacks without replacing a new rate-window timer', async () => {
     const timers = nodeMock.method(global, 'setTimeout');
     const events: string[] = [];
@@ -390,6 +408,17 @@ describe('offline delivery pool', () => {
     nodeMock.timers.tick(1000);
     await flush();
     assert.deepEqual(events, []);
+  });
+
+  it('settles the original failure and drains the pool when error metadata throws', async () => {
+    const pool = new MockPool({ maxConnections: 1 }, () => {});
+    const error = disconnect();
+    Object.defineProperty(error, 'command', { get() { throw new Error('unavailable'); } });
+    const first = pool.run(async () => { throw error; });
+    const second = pool.run(async () => 'second');
+    await assert.rejects(first, (actual) => actual === error);
+    assert.equal(await second, 'second');
+    assert.equal(pool.isIdle(), true);
   });
 
   it('does not requeue into a new generation when an error getter resets reentrantly', async () => {
