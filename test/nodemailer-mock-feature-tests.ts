@@ -37,6 +37,15 @@ describe('documented Nodemailer features through the public mock', () => {
     assert.match(data, /hello/);
   });
 
+  it('rejects circular JSON output without recording the message', async () => {
+    const instance = library.getMockFor();
+    const transport = instance.createTransport({ jsonTransport: true });
+    const metadata = { self: undefined as unknown };
+    metadata.self = metadata;
+    await assert.rejects(transport.sendMail({ ...message, metadata } as typeof message), /circular/i);
+    assert.deepEqual(instance.mock.getSentMail(), []);
+  });
+
   it('validates message content only when requested and keeps failures out of history', async () => {
     const invalid = { ...message, attachments: [{ path: '/tmp/nodemailer-mock-feature-missing-file' }] };
     const ordinary = library.getMockFor();

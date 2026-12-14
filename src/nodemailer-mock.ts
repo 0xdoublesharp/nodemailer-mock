@@ -590,20 +590,21 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       const capabilities = this.settings.simulateDelivery ? { ehlo: [...this.settings.smtpCapabilities ?? []] } : {};
       configured = true;
       info = this.handlers.configureInfo({ ...info, ...capabilities }, outcome?.info, context.generation);
-      const policy = mergeAccessPolicy(accessPolicy, email.data);
-      if (this.rendersContent) assertMessageAccess(policy, email.data);
-      const rendering = await this.attachments.forRendering(email,
-        Boolean(this.options.jsonTransport && !this.options.streamTransport));
       let sent = email.data;
-      if (email.message && this.rendersContent) {
+      let rendered;
+      if (this.rendersContent) {
+        const policy = mergeAccessPolicy(accessPolicy, email.data);
+        assertMessageAccess(policy, email.data);
+        const rendering = await this.attachments.forRendering(email,
+          Boolean(this.options.jsonTransport && !this.options.streamTransport));
         email.message.setHeader('Message-ID', info.messageId);
         // JSON normalization reads mail.data rather than the MIME header.
         rendering.data = { ...rendering.data, messageId: info.messageId };
         sent = { ...sent, messageId: info.messageId };
+        rendered = await renderMessage(rendering, {
+          ...this.options, ...policy, validateContent: this.settings.validateContent,
+        });
       }
-      const rendered = await renderMessage(rendering, {
-        ...this.options, ...policy, validateContent: this.settings.validateContent,
-      });
       info = { ...rendered, ...info };
       if (this.settings.simulateDelivery && !info.accepted.length && info.rejected.length) {
         throw Object.assign(new Error('All recipients were rejected'), { code: 'EENVELOPE', command: 'RCPT TO',

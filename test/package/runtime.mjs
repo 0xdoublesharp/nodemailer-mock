@@ -127,6 +127,13 @@ assert.match(output.message.toString(), /compiled MIME/);
 assert.equal(output.messageSize, output.message.length);
 const jsonOutput = await features.createTransport({ jsonTransport: true }).sendMail({ text: 'JSON content' });
 assert.equal(JSON.parse(jsonOutput.message).text, 'JSON content');
+const circular = {};
+circular.self = circular;
+await assert.rejects(features.createTransport({ jsonTransport: true }).sendMail({ metadata: circular }), /circular/i);
+const raw = 'Subject: validation\r\n\r\nhello\r\n';
+const validated = await features.createTransport().sendMail({ raw });
+assert.equal(validated.messageSize, Buffer.byteLength(raw));
+assert.equal(validated.message, undefined);
 await assert.rejects(features.createTransport({ disableFileAccess: true }).sendMail({
   attachments: [{ path: '/missing/consumer-file' }],
 }), /File access rejected/);

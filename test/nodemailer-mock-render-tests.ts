@@ -206,6 +206,26 @@ describe('offline MIME and JSON rendering', () => {
     assert.equal(reads, 1);
   });
 
+  it('rejects an early MIME transform error during validation with newline conversion', async () => {
+    const failure = new Error('early transform');
+    const result = render({ text: 'body' }, { validateContent: true, newline: 'unix' }, (transport) => {
+      transport.use('stream', (mail, done) => {
+        mail.message.transform(() => new Transform({ transform(_chunk, _encoding, callback) { callback(failure); } }));
+        done();
+      });
+    });
+    await assert.rejects(result, (error) => error === failure);
+  });
+
+  it('counts validation-only MIME bytes just like buffered output', async () => {
+    const raw = 'Subject: test\r\n\r\n' + 'é'.repeat(65536) + '\r\n';
+    const buffered = await render({ raw }, { streamTransport: true, buffer: true });
+    const validated = await render({ raw: Readable.from([raw]) }, { validateContent: true, buffer: true });
+    assert.equal(validated.messageSize, buffered.messageSize);
+    assert.equal(validated.messageSize, Buffer.byteLength(raw));
+    assert.equal(validated.message, undefined);
+  });
+
   it('returns a readable copy after validating streamed output', async () => {
     const info = await render({ text: 'validated content' }, { streamTransport: true, validateContent: true });
     assert.ok(info.message instanceof Readable);
