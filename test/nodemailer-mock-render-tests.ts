@@ -120,14 +120,14 @@ describe('offline MIME and JSON rendering', () => {
     assert.equal(original.from, 'Sender <sender@example.com>');
     assert.equal(original.text, 'body');
     assert.equal(original.raw, raw);
-    assert.equal(original.attachments![0], attachment);
+    assert.deepEqual(original.attachments![0], attachment);
     assert.ok(Buffer.isBuffer(attachment.content));
     assert.equal(attachment.content.toString(), 'attachment');
     assert.equal('contentType' in attachment, false);
     const normalized = info.message as Mail.Options & { metadata: Metadata; error: Error };
     assert.notEqual(normalized, original);
     assert.notEqual(normalized.attachments, original.attachments);
-    assert.notEqual(normalized.attachments![0], attachment);
+    assert.notEqual(normalized.attachments![0], original.attachments![0]);
     assert.equal(normalized.metadata, metadata);
     assert.equal(normalized.error, error);
     assert.equal(normalized.raw, raw);

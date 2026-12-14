@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         node: [ '22', '24' ]
-        nodemailer: [ '6.10.1', '7.0.13', '8.0.11', '9.1.1', '10.0.9', '10.6.1' ]
+        nodemailer: [ '6.10.1', '7.0.13', '8.0.11', '9.1.1', '10.0.9', '10.6.6' ]
     name: package/node ${{ matrix.node }}/nodemailer ${{ matrix.nodemailer }}
     runs-on: ubuntu-latest
     steps:

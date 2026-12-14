@@ -157,11 +157,23 @@ for (const owner of [commonjs, defaultExport]) {
   for (const options of [{ jsonTransport: true }, { streamTransport: true, buffer: true }]) {
     const attachment = Object.freeze({ filename: 'report.pdf', path: 'https://example.invalid/report.pdf' });
     const offline = owner.getMockFor(nodemailer);
-    await offline.createTransport(options).sendMail({ attachments: [attachment] });
+    const transport = offline.createTransport(options);
+    offline.mock.setUnmockedUsePlugins(true);
+    let originals;
+    let descriptor;
+    transport.use('compile', (mail, done) => {
+      originals = mail.data.attachments;
+      descriptor = originals[0];
+      done();
+    });
+    await transport.sendMail({ attachments: [attachment] });
+    const recorded = offline.mock.getSentMail()[0].attachments;
+    assert.equal(recorded, originals);
+    assert.equal(recorded[0], descriptor);
+    assert.deepEqual(recorded, [attachment]);
     for (const href of ['\u00a0http://127.0.0.1:1/nbsp.txt', '\ufeffhttp://127.0.0.1:1/bom.txt']) {
       await offline.createTransport(options).sendMail({ attachments: [{ href }] });
     }
-    assert.equal(offline.mock.getSentMail()[0].attachments[0], attachment);
     await assert.rejects(offline.createTransport({ ...options, disableUrlAccess: true }).sendMail({
       attachments: [{ href: 'http://127.0.0.1:1/must-not-request' }],
     }), /Url access rejected/);

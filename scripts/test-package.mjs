@@ -36,7 +36,7 @@ try {
     'nodemailer-mock': `file:${join(temporary, archive)}`,
     nodemailer: version,
     typescript: '6.0.3',
-    '@types/node': '22.20.5',
+    '@types/node': '22.20.8',
     '@types/debug': '4.1.13',
   };
   if (declarationVersion) dependencies['@types/nodemailer'] = declarationVersion;
