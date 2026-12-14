@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import defaultExport, { createTransport, getMockFor, mock, mocked } from 'nodemailer-mock';
 import nodemailer from 'nodemailer';
 import { messages } from 'nodemailer-mock/lib/messages';
+import './differential.mjs';
 
 const require = createRequire(import.meta.url);
 const commonjs = require('nodemailer-mock');
