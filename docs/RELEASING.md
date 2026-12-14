@@ -83,11 +83,17 @@ pnpm install --frozen-lockfile
 pnpm run quality
 pnpm run nyc
 pnpm run examples
+pnpm run test:properties
 pnpm run test:package
 pnpm audit
 pnpm audit --prod
 git diff --check
 ```
+
+Run `pnpm run formal` and `pnpm run test:mutation` once on the release source,
+or check the results of a full [verification workflow](../.github/workflows/verification.yml)
+run on the same commit. The [verification guide](../formal/README.md) lists
+the tools and explains how to reproduce a failure.
 
 - [ ] Confirm all checks pass. Investigate audit warnings and record unresolved
   findings for maintainer review.
@@ -102,11 +108,13 @@ git diff --check
   branch, function, and line coverage thresholds.
 
 CI checks the locked development dependencies and packaged consumers on Node.js
-22 and 24 with Nodemailer 6.10.1, 7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.1. Run
+22 and 24 with Nodemailer 6.10.1, 7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.6. Run
 `pnpm run test:package` with the final locked development version too. To check a
 specific baseline locally, pass its exact version, such as
 `pnpm run test:package 6.10.1`. This tests runtime behavior and CommonJS/ESM
 TypeScript imports by package name without changing the release lockfile.
+Each consumer also compares the mock with its installed Nodemailer version
+using the same offline MIME and JSON fixtures.
 
 CI generates `coverage/lcov.info` once per run. The coverage job uploads it to
 Codecov using GitHub OIDC, and the reusable coverage workflow builds the Doublcov
@@ -194,10 +202,10 @@ NODE
 
 ## 7. Publish the stable release
 
-Before tagging, verify that npm's trusted publisher for `nodemailer-mock`
-uses the GitHub organization `0xdoublesharp`, repository `nodemailer-mock`,
-and workflow `publish.yml`, with direct publishing enabled. Configure a new
-connection close to the release because it expires if unused for two days.
+Before tagging, check the package's trusted publishers in npm settings or
+run `npm trust list nodemailer-mock` from a signed-in npm CLI. Confirm that
+the publisher allows direct publishing from `0xdoublesharp/nodemailer-mock`
+through `publish.yml`. Recheck the owner after a repository transfer.
 
 From a clean checkout of the reviewed release commit on `main`:
 

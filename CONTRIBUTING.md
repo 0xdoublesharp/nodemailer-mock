@@ -20,13 +20,10 @@ pnpm install --frozen-lockfile
 In an existing checkout, check `git status` before creating a branch and keep
 unrelated changes out of your work. Installation runs `prepare` to rebuild `dist/`.
 
-Build output normally goes to `dist/`. For local output redirection, `dist/` may
-be a directory symlink; `clean` and `prepare` preserve it and recreate a missing
-target directory. The target must be strictly inside
-`/Volumes/Scratch/nodemailer-mock/build` by default. Set
-`NODEMAILER_MOCK_DIST_ROOT` to the parent directory of a different local build
-location before cleaning or packing. Package checks stage the redirected build
-files before packing. Temporary directories follow `TMPDIR` when set.
+Build output goes to `dist/`. If you redirect it with a directory symlink, set
+`NODEMAILER_MOCK_DIST_ROOT` to a parent of the target directory before installing,
+cleaning, or packing. The target must be below that parent and outside the
+checkout. Package checks include the compiled files in the archive.
 
 ## Make the change
 
@@ -84,6 +81,7 @@ Run from the repository root:
 pnpm run quality
 pnpm run nyc
 pnpm run examples
+pnpm run test:properties
 pnpm run test:package
 git diff --check
 ```
@@ -97,21 +95,39 @@ Node.js 22 and 24 for runtime, dependency, or tooling changes. For a docs-only
 change, verify affected commands, relative links, and formatting; rerun executable
 examples if their code changes.
 
+`test:properties` generates sequences of sends, failures, and resets, plus
+attachment inputs. On failure, fast-check reduces the sequence to a smaller
+example. Keep the seed, run count, and example when reporting a failure.
+
 `test:package` builds an archive and tests fresh CommonJS/ESM runtime and
-TypeScript consumers using the installed development Nodemailer version. Pass an
-exact supported version to check another baseline, for example
+TypeScript consumers using the installed development Nodemailer version.
+It also compares MIME bytes, JSON, envelopes, and message IDs with Nodemailer's
+offline transports. Pass an exact supported version to check another baseline,
+for example
 `pnpm run test:package 6.10.1`. Consumer installs use temporary directories and
 enforce the release-age policy. They do not rewrite the repository lockfile.
 To create an archive after building, run `node scripts/pack.mjs <destination-directory>`;
 this supports both ordinary and symlinked `dist/` directories.
 
 CI also runs package consumers on Node.js 22 and 24 with Nodemailer 6.10.1,
-7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.1. For compatibility or packaging changes,
+7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.6. For compatibility or packaging changes,
 run the final-version package checks in the [release guide](docs/RELEASING.md).
 
-Run `pnpm run formal` to check both the TLA+ models and Lean proofs. Run
-`pnpm run formal:tla` or `pnpm run formal:lean` to check either separately.
-The models and proofs live in [`formal/`](formal/).
+### Check a change against the models
+
+For a change to modeled behavior, run `pnpm run formal:conformance`. If the
+implementation and the model disagree, reduce the failure to a public API
+example and check it against the documented behavior. Add a regression test.
+Update the model and the case generator when the intended behavior changes.
+For a new Lean comparison, add the inputs to
+[`Conformance.lean`](formal/lean/Conformance.lean) and the matching runtime
+operation to [the driver](test/formal/lean.mjs). Derive the expected result
+from the model and update the driver's case count for that group.
+
+Run `pnpm run formal` to include the full TLA+ checks. Run
+`pnpm run test:mutation` to check whether the regression tests catch targeted
+changes to the implementation. See the [verification guide](formal/README.md)
+for setup, replay instructions, and the scope of each check.
 
 ## Submit a pull request
 
@@ -119,6 +135,5 @@ Describe the problem and fix. Include linked issues, documentation changes, and
 the checks and version combinations tested. Call out breaking changes and
 unresolved failures. Review `git diff` and stage only the intended files. Do not
 commit generated output, coverage, local credentials, or package archives.
-Keep Superpowers planning documents local in the ignored `docs/superpowers/` directory.
 
 Maintainers review and merge contributions before preparing a release.
