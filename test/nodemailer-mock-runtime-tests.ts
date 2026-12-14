@@ -1,5 +1,7 @@
 import { strict as assert } from 'node:assert';
+import { mock as nodeMock } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
 import * as nodemailer from 'nodemailer';
 import MailMessage from 'nodemailer/lib/mailer/mail-message';
 import { getMockFor, MockSentMessageInfo, NodemailerMockTransport } from '../src/nodemailer-mock';
@@ -33,6 +35,30 @@ describe('runtime isolation and response simulation', () => {
       transport.close();
       assert.equal(closes, 1);
     });
+
+    it(`isolates frozen custom transport results with simulation ${simulation}`, async () => {
+      const instance = getMockFor();
+      const base = Object.freeze(messages.info());
+      const transport = new NodemailerMockTransport(instance, {
+        beginSend: () => ({ generation: 0 }),
+        createInfo: () => base,
+        configureInfo: (info) => info,
+        failureInfo: () => base,
+        addSentMail: () => {},
+        incrementCloseCallCount: () => {},
+      }, {}, undefined, { simulateDelivery: simulation });
+      const send = () => new Promise<[Error | null, MockSentMessageInfo]>((resolve) =>
+        transport.send({ data: {} } as MailMessage<MockSentMessageInfo>, (error, info) => resolve([error, info])));
+      const [error, result] = await send();
+      assert.equal(error, null);
+      assert.notEqual(result, base);
+      assert.deepEqual(result.ehlo, simulation ? [] : undefined);
+      instance.mock.setShouldFailOnce();
+      const [failure, failed] = await send();
+      assert.equal(failure, instance.mock.getFailResponse());
+      assert.equal(failed.response, failure);
+      assert.equal(base.response, messages.success_response);
+    });
   }
 
   it('isolates default errors across instances, public defaults, and reset', () => {
@@ -62,6 +88,39 @@ describe('runtime isolation and response simulation', () => {
     instance.mock.reset();
     assert.notEqual(instance.mock.getFailResponse(), error);
   });
+
+  it('preserves errors from a different JavaScript realm for both promises and callbacks', async () => {
+    const instance = getMockFor();
+    const transport = instance.createTransport();
+    const failure = runInNewContext('new Error("from another realm")');
+    instance.mock.queueResult({ error: failure });
+    await assert.rejects(transport.sendMail({}), (error) => error === failure);
+    instance.mock.setShouldFailCheck(() => { throw failure; });
+    const [error, info] = await new Promise<[Error | null, MockSentMessageInfo]>((resolve) =>
+      transport.sendMail({}, (error, info) => resolve([error, info])));
+    assert.equal(error, failure);
+    assert.equal(info.response, failure);
+    assert.deepEqual(instance.mock.getSentMail(), []);
+  });
+
+  for (const fail of [false, true]) {
+    it(`leaves a new one-shot failure intact when a check resets the mock and returns ${fail}`, async () => {
+      const instance = getMockFor();
+      const transport = instance.createTransport();
+      const original = instance.mock.getFailResponse();
+      instance.mock.setShouldFailCheck(() => {
+        instance.mock.reset();
+        instance.mock.setShouldFailOnce();
+        return fail;
+      });
+      const pending = transport.sendMail({});
+      if (fail) await assert.rejects(pending, (error) => error === original);
+      else await pending;
+      assert.equal(instance.mock.isShouldFailOnce(), true);
+      await assert.rejects(transport.sendMail({}), (error) => error === instance.mock.getFailResponse());
+      assert.deepEqual(instance.mock.getSentMail(), []);
+    });
+  }
 
   for (const step of ['compile', 'stream']) {
     for (const callback of [false, true]) {
@@ -139,6 +198,79 @@ describe('runtime isolation and response simulation', () => {
     assert.deepEqual(info, { ...messages.info(), messageId: 'deterministic' });
     instance.mock.reset();
     assert.equal((await instance.createTransport().sendMail({})).messageId, 'deterministic');
+  });
+
+  it('creates a single legacy result and skips fallback IDs for compiled realistic messages', async () => {
+    const fallback = nodeMock.method(messages, 'info');
+    try {
+      const legacy = await getMockFor().createTransport().sendMail({});
+      assert.match(legacy.messageId, /^[0-9a-f]{48}$/);
+      assert.equal(fallback.mock.callCount(), 1);
+      const realistic = getMockFor(undefined, { responseMode: 'realistic' });
+      const info = await realistic.createTransport().sendMail({ messageId: '<fixed@test>' });
+      assert.equal(info.messageId, '<fixed@test>');
+      assert.equal(fallback.mock.callCount(), 1);
+    } finally {
+      fallback.mock.restore();
+    }
+  });
+
+  it('reports a failed envelope read once without trying to build another result', async () => {
+    const instance = getMockFor(undefined, { responseMode: 'realistic' });
+    const transport = instance.createTransport();
+    const failure = new Error('envelope unavailable');
+    let reads = 0;
+    instance.mock.setUnmockedUsePlugins(true);
+    transport.use('stream', (mail, done) => {
+      mail.message.getEnvelope = () => { reads++; throw failure; };
+      done();
+    });
+    await assert.rejects(transport.sendMail({}), (error) => error === failure);
+    assert.equal(reads, 1);
+    assert.deepEqual(instance.mock.getSentMail(), []);
+  });
+
+  it('keeps the legacy fallback for unrecognized JavaScript response modes', async () => {
+    const instance = getMockFor(undefined, { responseMode: 'unknown' as 'legacy' });
+    assert.equal((await instance.createTransport().sendMail({})).envelope, 'envelope');
+  });
+
+  it('allows an explicit undefined to clear optional result fields for one send', async () => {
+    const instance = getMockFor();
+    const transport = instance.createTransport();
+    instance.mock.setSentMessageInfo({ message: 'fixture', ehlo: ['DSN'], messageTime: 42 });
+    instance.mock.queueResult({ info: { message: undefined, ehlo: undefined, messageTime: undefined } });
+    const first = await transport.sendMail({});
+    assert.equal(first.message, undefined);
+    assert.equal(first.ehlo, undefined);
+    assert.equal(first.messageTime, undefined);
+    const second = await transport.sendMail({});
+    assert.equal(second.message, 'fixture');
+    assert.deepEqual(second.ehlo, ['DSN']);
+    assert.equal(second.messageTime, 42);
+  });
+
+  it('treats undefined overrides of required fields as omitted in delivery simulation', async () => {
+    const instance = getMockFor(undefined, { responseMode: 'realistic', simulateDelivery: true });
+    instance.mock.setSentMessageInfo({ accepted: undefined, response: 'configured', pending: undefined,
+      envelope: undefined });
+    instance.mock.queueResult({ info: { rejected: undefined, response: undefined, messageId: undefined } });
+    const info = await instance.createTransport().sendMail({ to: 'to@test', messageId: '<fixed@test>' });
+    assert.deepEqual(info.accepted, ['to@test']);
+    assert.deepEqual(info.rejected, []);
+    assert.deepEqual(info.pending, []);
+    assert.deepEqual(info.envelope.to, ['to@test']);
+    assert.equal(info.response, 'configured');
+    assert.equal(info.messageId, '<fixed@test>');
+  });
+
+  it('wraps a thrown value even when checking its prototype would throw', async () => {
+    const instance = getMockFor();
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    instance.mock.setShouldFailCheck(() => { throw proxy; });
+    await assert.rejects(instance.createTransport().sendMail({}),
+      (error) => error instanceof Error && error.cause === proxy);
   });
 
   it('applies persistent and FIFO overrides without mutating supplied options', async () => {

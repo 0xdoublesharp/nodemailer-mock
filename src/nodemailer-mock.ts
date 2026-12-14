@@ -11,6 +11,7 @@ import MailMessage from 'nodemailer/lib/mailer/mail-message';
 
 import { messages, createFailResponse, MockInfo, MockResponseMode } from './lib/messages';
 import { copyInfo, createInfo } from './lib/response';
+import { asError } from './lib/errors';
 import { MockTestAccounts } from './lib/test-account';
 import { renderMessage, RenderOptions } from './lib/render';
 import { MockPool, MockPoolOptions } from './lib/pool';
@@ -135,7 +136,7 @@ export class NodemailerMocked<Mode extends MockResponseMode = 'legacy'> implemen
   private _simulationTransports = new Set<WeakRef<NodemailerMockTransport<Mode>>>();
   private _generation = 0;
   private _queue: MockQueuedResult<Mode>[] = [];
-  private _sentMessageInfo: Partial<MockInfo<Mode>> = {};
+  private _sentMessageInfo?: Partial<MockInfo<Mode>>;
   private readonly _messageIdGenerator?: () => string;
   private readonly _responseMode: MockResponseMode;
   private readonly _options: MockOptions<Mode>;
@@ -190,8 +191,9 @@ export class NodemailerMocked<Mode extends MockResponseMode = 'legacy'> implemen
         createInfo: (email) => createInfo(email, this._responseMode, this._successResponse),
         configureInfo: (info, overrides, generation) => {
           if (this._messageIdGenerator) info.messageId = this._messageIdGenerator();
-          return { ...info, ...copyInfo(generation === this._generation ? this._sentMessageInfo : {}),
-            ...copyInfo(overrides ?? {}) };
+          const defaults = generation === this._generation && this._sentMessageInfo;
+          if (!defaults && !overrides) return info;
+          return { ...info, ...defaults && copyInfo(defaults), ...overrides && copyInfo(overrides) };
         },
         failureInfo: (info) => {
           if (this._messageIdGenerator) info.messageId = this._messageIdGenerator();
@@ -225,7 +227,7 @@ export class NodemailerMocked<Mode extends MockResponseMode = 'legacy'> implemen
     reset: (options: MockResetOptions = {}) => {
       this._generation++;
       this._queue = [];
-      this._sentMessageInfo = {};
+      this._sentMessageInfo = undefined;
       this._accounts.reset();
       for (const reference of this._simulationTransports) {
         const transport = reference.deref();
@@ -422,7 +424,7 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       try {
         this.preflight({ ...this.defaults, ...data }, policy);
       } catch (error) {
-        return fail(error as Error);
+        return fail(asError(error, 'Message preparation failed'));
       }
       return send({ ...data, ...enforcedAccessPolicy(policy) });
     });
@@ -531,17 +533,21 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
     const context = this._sends.get(email) ?? this.handlers.beginSend();
     const accessPolicy = this.reassertAccess(email);
     this._sends.delete(email);
-    const compiledId = email.message?.messageId();
-    let info = this.handlers.createInfo(email);
+    let compiledId: string | undefined;
+    let info: MockInfo<Mode> | undefined;
     let outcome = context.outcome;
     let attempted = false;
     let configured = false;
     const deliver = async () => {
-      if (attempted && this.handlers.isCurrent(context.generation)) outcome = this.handlers.nextOutcome();
-      if (attempted && compiledId) email.message.setHeader('Message-ID', compiledId);
-      info = this.handlers.createInfo(email);
-      configured = false;
+      if (attempted) {
+        if (this.handlers.isCurrent(context.generation)) outcome = this.handlers.nextOutcome();
+        if (compiledId) email.message.setHeader('Message-ID', compiledId);
+      }
       attempted = true;
+      configured = false;
+      info = undefined;
+      info = this.handlers.createInfo(email);
+      if (this.pool) compiledId = email.message?.messageId();
       const auth = (this.options.pool ? this.options.auth : email.data.auth ?? this.options.auth) as
         MockOAuthOptions | undefined;
       const provider = this.nodemailer?.get('oauth2_provision_cb') as MockOAuthProvision | undefined;
@@ -554,7 +560,9 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
         if (current?.error) {
           throw current.error;
         }
-        if (!current && this.handlers.isCurrent(context.generation)) await this.determineResponseSuccess(email);
+        if (!current && this.handlers.isCurrent(context.generation)) {
+          await this.determineResponseSuccess(email, context.generation);
+        }
       };
       try {
         await check();
@@ -573,6 +581,7 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
           throw Object.assign(new Error('Simulated server does not support REQUIRETLS over TLS'), { code: 'ETLS' });
         }
       }
+      // A direct transport handler may supply a shared or frozen result.
       const capabilities = this.settings.simulateDelivery ? { ehlo: [...this.settings.smtpCapabilities ?? []] } : {};
       configured = true;
       info = this.handlers.configureInfo({ ...info, ...capabilities }, outcome?.info, context.generation);
@@ -599,22 +608,21 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       return info;
     };
     const response = this.pool && this.handlers.isCurrent(context.generation) ? this.pool.run(deliver) : deliver();
-    response.catch((error: unknown) => {
-      try {
-        if (!configured) info = this.handlers.failureInfo(info);
-      } catch {
-        // A result generator must not replace the selected send error.
-      }
-      throw error;
-    }).then((result) => {
+    response.then((result) => {
       debug('transporter.send', 'SUCCESS', { rendered: result.message !== undefined });
       return callback && callback(null, result);
     }, (error: unknown) => {
-      info.response = error instanceof Error
-        ? error
-        : new Error('Failure check threw a non-Error value', { cause: error });
+      try {
+        // A pool can reject a queued send without dispatching its first attempt.
+        if (!attempted) info = this.handlers.createInfo(email);
+        if (!configured && info) info = this.handlers.failureInfo(info);
+      } catch {
+        // A result generator must not replace the selected send error.
+      }
+      const failure = asError(error, 'Failure check threw a non-Error value');
+      if (info) info = { ...info, response: failure };
       debug('transporter.send', 'FAIL');
-      return callback && callback(info.response, info);
+      return callback && callback(failure, info!);
     });
   }
 
@@ -670,12 +678,19 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
     }
   }
 
-  private async determineResponseSuccess(email?: MailMessage<MockInfo<Mode>>) {
+  private async determineResponseSuccess(...args: [] | [email: MailMessage<MockInfo<Mode>>, generation: number]) {
     const { mock: parent } = this.nodemailermock;
-    // if shouldFailCheck defined use it
-    const _shouldFailCheck = parent.getShouldFailCheck();
-    if (email && _shouldFailCheck && _shouldFailCheck(email)) {
-      throw parent.getFailResponse();
+    const check = parent.getShouldFailCheck();
+    if (args.length === 2 && check) {
+      const [email, generation] = args;
+      const original = parent.getFailResponse();
+      const failed = check(email);
+      // A reset inside the hook must not transfer the new error or flags to this send.
+      if (!this.handlers.isCurrent(generation)) {
+        if (failed) throw original;
+        return true;
+      }
+      if (failed) throw parent.getFailResponse();
     }
     // determine if we want to return an error
     if (parent.isShouldFail()) {
