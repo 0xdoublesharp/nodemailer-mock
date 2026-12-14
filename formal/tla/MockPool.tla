@@ -1,5 +1,5 @@
 ------------------------------ MODULE MockPool ------------------------------
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS Jobs, MaxConnections, MaxMessages, RateLimit, MaxRequeues, LastGeneration
 ASSUME /\ Jobs \subseteq Nat \ {0}
@@ -11,7 +11,8 @@ vars == <<pool, jobs, submitted, staleTimers, audit>>
 Slots == 1..MaxConnections
 Generations == 0..LastGeneration
 Statuses == {"new", "queued", "running", "resolved", "rejected"}
-Results == {"success", "disconnect", "failure"}
+Results == {"success", "disconnect", "failure", "getterThrows"}
+Effects == {"none", "reset", "close"}
 TimerKinds == {"rate", "idle", "retry", "clear"}
 EmptySlot == [job |-> 0, messages |-> MaxMessages]
 
@@ -27,7 +28,8 @@ Init ==
   /\ jobs = [j \in Jobs |-> [status |-> "new", generation |-> 0, requeues |-> 0]]
   /\ submitted = {}
   /\ staleTimers = {}
-  /\ audit = [closedStart |-> FALSE, staleMutation |-> FALSE]
+  /\ audit = [closedStart |-> FALSE, staleMutation |-> FALSE,
+              outOfOrder |-> FALSE, badInspection |-> FALSE]
 
 IsIdle(p) ==
   ~p.closed /\ p.active < MaxConnections /\ Len(p.queue) = 0 /\ p.rateCount < RateLimit
@@ -51,9 +53,12 @@ Submit(j) ==
           /\ pool' = Housekeep([pool EXCEPT !.queue = Append(@, j), !.idleTimer = FALSE])
   /\ UNCHANGED staleTimers
 
-Dispatch ==
+CanDispatch ==
   /\ ~pool.closed /\ ~pool.retryImmediate /\ Len(pool.queue) > 0
   /\ pool.active < MaxConnections /\ pool.rateCount < RateLimit
+
+Dispatch ==
+  /\ CanDispatch
   /\ LET free == {s \in Slots : pool.slots[s].job = 0}
          existing == {s \in free : pool.slots[s] # EmptySlot}
          candidates == IF existing = {} THEN free ELSE existing
@@ -68,21 +73,6 @@ Dispatch ==
 
 Settled(result) == IF result = "success" THEN "resolved" ELSE "rejected"
 
-CompleteCurrent(j, result) ==
-  /\ jobs[j].status = "running" /\ jobs[j].generation = pool.generation
-  /\ LET slot == CHOOSE s \in Slots : pool.slots[s].job = j
-         messages == pool.slots[slot].messages + (IF result = "success" THEN 1 ELSE 0)
-         requeue == result = "disconnect" /\ ~pool.closed /\ jobs[j].requeues < MaxRequeues
-     IN /\ pool' = Housekeep([pool EXCEPT
-              !.active = @ - 1,
-              !.slots[slot] = IF messages = MaxMessages THEN EmptySlot
-                              ELSE [job |-> 0, messages |-> messages],
-              !.queue = IF requeue THEN Append(@, j) ELSE @,
-              !.retryImmediate = @ \/ requeue])
-        /\ jobs' = [jobs EXCEPT ![j].status = IF requeue THEN "queued" ELSE Settled(result),
-                               ![j].requeues = IF requeue THEN @ + 1 ELSE @]
-  /\ UNCHANGED <<submitted, staleTimers>>
-
 CompleteStale(j, result) ==
   /\ jobs[j].status = "running" /\ jobs[j].generation < pool.generation
   /\ jobs' = [jobs EXCEPT ![j].status = Settled(result)]
@@ -92,17 +82,21 @@ RejectQueued ==
   [j \in Jobs |-> IF jobs[j].status = "queued"
                   THEN [jobs[j] EXCEPT !.status = "rejected"] ELSE jobs[j]]
 
+\* clearClosed schedules the microtask synchronously. Only its delivery is deferred.
+ClearClosed(p) ==
+  IF p.closed /\ p.active = 0 /\ ~p.cleared
+  THEN [p EXCEPT !.cleared = TRUE, !.clearPending = TRUE,
+                 !.slots = [slot \in Slots |-> EmptySlot]]
+  ELSE p
+
+ClosePool(p) ==
+  ClearClosed(Housekeep([p EXCEPT !.closed = TRUE, !.queue = <<>>, !.retryImmediate = FALSE]))
+
 Close ==
   /\ ~pool.closed
-  /\ pool' = Housekeep([pool EXCEPT !.closed = TRUE, !.queue = <<>>, !.retryImmediate = FALSE])
+  /\ pool' = ClosePool(pool)
   /\ jobs' = RejectQueued
   /\ UNCHANGED <<submitted, staleTimers>>
-
-ClearClosed ==
-  /\ pool.closed /\ pool.active = 0 /\ ~pool.cleared
-  /\ pool' = [pool EXCEPT !.cleared = TRUE, !.clearPending = TRUE,
-                          !.slots = [slot \in Slots |-> EmptySlot]]
-  /\ UNCHANGED <<jobs, submitted, staleTimers>>
 
 Fire(kind) ==
   /\ CASE kind = "rate" ->
@@ -131,66 +125,119 @@ Armed(kind) ==
     [] kind = "retry" -> pool.retryImmediate
     [] kind = "clear" -> pool.clearPending
 
-ResetPool ==
+\* Keep callbacks that were already scheduled and may still reach the fence.
+AfterResetTimers ==
+  staleTimers \cup {<<kind, pool.generation>> : kind \in
+                       {timer \in TimerKinds : Armed(timer)}}
+
+Reset ==
   /\ pool.generation < LastGeneration
   /\ pool' = Fresh(pool.generation + 1)
-  \* Keep callbacks that were already scheduled and may still reach the fence.
-  /\ staleTimers' = staleTimers \cup {<<kind, pool.generation>> : kind \in
-                       {timer \in TimerKinds : Armed(timer)}}
+  /\ staleTimers' = AfterResetTimers
+  /\ jobs' = RejectQueued
   /\ UNCHANGED submitted
 
-Reset == ResetPool /\ jobs' = RejectQueued
+\* A throw from either code or command is caught by matchesSmtpError.
+\* A getter can reset or close the pool before returning or throwing.
+MatchesDisconnect(result) ==
+  IF result = "getterThrows" THEN FALSE ELSE result = "disconnect"
 
-\* A completion may trigger reset while inspecting the error. The old job still
-\* settles, and the rest of the completion must leave the new generation alone.
-ReentrantReset(j) ==
+\* The unlimited setting (-1 in TypeScript) never reads the retry count.
+\* Keep it at zero so repeated disconnects form a cycle in a finite graph.
+NoLimit == -1
+Unlimited == MaxRequeues = NoLimit
+CanRetry(j) == IF Unlimited THEN TRUE ELSE jobs[j].requeues < MaxRequeues
+
+\* Release, getter effects, retry decision and settlement all run in one turn.
+CompleteCurrent(j, result, effect) ==
   /\ jobs[j].status = "running" /\ jobs[j].generation = pool.generation
-  /\ ResetPool
-  /\ jobs' = [RejectQueued EXCEPT ![j].status = "rejected"]
+  /\ result = "success" => effect = "none"
+  /\ effect = "reset" => pool.generation < LastGeneration
+  /\ LET slot == CHOOSE s \in Slots : pool.slots[s].job = j
+         messages == pool.slots[slot].messages + (IF result = "success" THEN 1 ELSE 0)
+         released == [pool EXCEPT !.active = @ - 1,
+                      !.slots[slot] = IF messages = MaxMessages THEN EmptySlot
+                                      ELSE [job |-> 0, messages |-> messages]]
+         inspected == CASE effect = "reset" -> Fresh(released.generation + 1)
+                        [] effect = "close" -> ClosePool(released)
+                        [] OTHER -> released
+         remaining == IF effect = "none" THEN jobs ELSE RejectQueued
+         requeue == jobs[j].generation = inspected.generation /\ ~inspected.closed
+                    /\ MatchesDisconnect(result) /\ CanRetry(j)
+         updated == IF requeue
+                    THEN [inspected EXCEPT !.queue = Append(@, j), !.retryImmediate = TRUE]
+                    ELSE inspected
+     IN /\ pool' = IF updated.generation # pool.generation THEN updated
+                   ELSE ClearClosed(Housekeep(updated))
+        /\ jobs' = [remaining EXCEPT ![j].status = IF requeue THEN "queued" ELSE Settled(result),
+                                    ![j].requeues = IF requeue /\ ~Unlimited THEN @ + 1 ELSE @]
+  /\ staleTimers' = IF effect = "reset" THEN AfterResetTimers ELSE staleTimers
+  /\ UNCHANGED submitted
 
 FireStale(timer) ==
   /\ timer \in staleTimers /\ timer[2] < pool.generation
   /\ staleTimers' = staleTimers \ {timer}
   /\ UNCHANGED <<pool, jobs, submitted>>
 
-\* These monitors compare the histories of actions with actual pre/post state.
-\* Keeping them sticky makes violations visible to TLC as state invariants.
+\* Check the dispatched job against the old queue, and every newly queued
+\* job (including a retry) against the entire preceding order.
+FifoStep(starts) ==
+  IF starts
+  THEN jobs'[Head(pool.queue)].status = "running" /\ pool'.queue = Tail(pool.queue)
+  ELSE IF pool'.closed \/ pool'.generation # pool.generation
+       THEN pool'.queue = <<>>
+       ELSE LET added == {j \in Jobs : jobs[j].status # "queued" /\ jobs'[j].status = "queued"}
+            IN IF added = {} THEN pool'.queue = pool.queue
+               ELSE \E j \in added : pool'.queue = Append(pool.queue, j)
+
+\* This postcondition uses the raw input, independent of MatchesDisconnect
+\* and the retry guard. A getter failure or reentrant close/reset must settle
+\* the current job without consuming a retry, even if the getter matched.
+InspectionOK(j, result, effect) ==
+  /\ (result = "getterThrows" \/ effect # "none") =>
+       (jobs'[j].status = "rejected" /\ jobs'[j].requeues = jobs[j].requeues)
+  /\ effect = "close" => pool'.closed
+  /\ effect # "none" => \A k \in Jobs : jobs[k].status = "queued" => jobs'[k].status = "rejected"
+
+Monitor(starts, staleMutation, badInspection) ==
+  audit' = [closedStart |-> audit.closedStart \/ (starts /\ pool.closed),
+            staleMutation |-> audit.staleMutation \/ staleMutation,
+            outOfOrder |-> audit.outOfOrder \/ ~FifoStep(starts),
+            badInspection |-> audit.badInspection \/ badInspection]
+
 Observe(action, starts, stale) ==
   /\ action
-  /\ audit' = [closedStart |-> audit.closedStart \/ (starts /\ pool.closed),
-                staleMutation |-> audit.staleMutation \/ (stale /\ pool' # pool)]
-
-ObserveReentrant(j) ==
-  /\ ReentrantReset(j)
-  /\ audit' = [audit EXCEPT !.staleMutation = @ \/ pool' # Fresh(pool.generation + 1)]
+  /\ Monitor(starts, stale /\ pool' # pool, FALSE)
 
 StartJob == Observe(Dispatch, TRUE, FALSE)
 
 FinishJob(j) ==
   \E result \in Results :
-    Observe(CompleteCurrent(j, result), FALSE, FALSE) \/
-    Observe(CompleteStale(j, result), FALSE, TRUE)
+    \/ Observe(CompleteStale(j, result), FALSE, TRUE)
+    \/ \E effect \in Effects :
+         /\ CompleteCurrent(j, result, effect)
+         /\ Monitor(FALSE, effect = "reset" /\ pool' # Fresh(pool.generation + 1),
+                    ~InspectionOK(j, result, effect))
 
 FireTimer(kind) == Observe(Fire(kind), FALSE, FALSE)
-Clear == Observe(ClearClosed, FALSE, FALSE)
 
 Quiescent ==
   /\ pool.closed /\ pool.cleared /\ ~pool.clearPending /\ submitted = Jobs
   /\ \A j \in Jobs : jobs[j].status \in {"resolved", "rejected"}
   /\ UNCHANGED vars
 
-Next ==
-  \/ \E j \in Jobs : Observe(Submit(j), FALSE, FALSE) \/ FinishJob(j) \/
-                      ObserveReentrant(j)
-  \/ StartJob
-  \/ Clear
+ExternalStep ==
+  \/ \E j \in Jobs : Observe(Submit(j), FALSE, FALSE) \/ FinishJob(j)
   \/ Observe(Close \/ Reset \/ ExpireWindow, FALSE, FALSE)
   \/ \E kind \in TimerKinds : FireTimer(kind)
   \/ \E timer \in staleTimers : Observe(FireStale(timer), FALSE, TRUE)
   \/ Quiescent
 
+\* drain reserves all available slots synchronously before another callback.
+Next == IF CanDispatch THEN StartJob ELSE ExternalStep
+
 Spec == Init /\ [][Next]_vars
-  /\ WF_vars(StartJob) /\ WF_vars(Clear)
+  /\ WF_vars(StartJob)
   /\ (\A j \in Jobs : WF_vars(FinishJob(j)))
   /\ (\A kind \in TimerKinds : WF_vars(FireTimer(kind)))
 
@@ -208,7 +255,8 @@ TypeOK ==
   /\ jobs \in [Jobs -> [status : Statuses, generation : Generations, requeues : Nat]]
   /\ submitted \subseteq Jobs
   /\ staleTimers \subseteq TimerKinds \X Generations
-  /\ audit \in [closedStart : BOOLEAN, staleMutation : BOOLEAN]
+  /\ audit \in [closedStart : BOOLEAN, staleMutation : BOOLEAN,
+                outOfOrder : BOOLEAN, badInspection : BOOLEAN]
   /\ pool.idleState = IsIdle(pool)
 
 CapacityBounded ==
@@ -220,12 +268,16 @@ CapacityBounded ==
 
 RateBounded == pool.rateCount <= RateLimit
 NoDispatchWhenClosed == ~audit.closedStart
+FifoDispatch == ~audit.outOfOrder
+InspectionSettles == ~audit.badInspection
 ClearValid ==
-  /\ pool.cleared => pool.closed /\ pool.active = 0
+  /\ pool.cleared = (pool.closed /\ pool.active = 0)
   /\ pool.clearCount <= 1
-  /\ (pool.clearPending \/ pool.clearCount = 1) => pool.cleared
+  /\ pool.cleared = (pool.clearPending \/ pool.clearCount = 1)
+  /\ pool.clearPending => pool.clearCount = 0
 GenerationFencing == ~audit.staleMutation
-RequeueBounded == \A j \in Jobs : jobs[j].requeues <= MaxRequeues
+RequeueBounded ==
+  \A j \in Jobs : IF Unlimited THEN jobs[j].requeues = 0 ELSE jobs[j].requeues <= MaxRequeues
 
 NoLostJobs ==
   /\ submitted = {j \in Jobs : jobs[j].status # "new"}
@@ -239,8 +291,15 @@ NoLostJobs ==
 JobsSettle ==
   \A j \in Jobs : (j \in submitted) ~> (jobs[j].status \in {"resolved", "rejected"})
 
+\* A permanently disconnected, open pool can retry forever. Once close or
+\* reset occurs, queued jobs are rejected and a running attempt must settle.
+StoppedJobsSettle ==
+  \A j \in Jobs :
+    (j \in submitted /\ (pool.closed \/ jobs[j].generation < pool.generation))
+      ~> (jobs[j].status \in {"resolved", "rejected"})
+
 ClosedPoolClears ==
   \A g \in Generations :
-    (pool.generation = g /\ pool.closed) ~> (pool.generation # g \/ pool.cleared)
+    (pool.generation = g /\ pool.closed) ~> (pool.generation # g \/ pool.clearCount = 1)
 
 =============================================================================
