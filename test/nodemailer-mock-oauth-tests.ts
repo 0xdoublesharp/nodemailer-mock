@@ -86,6 +86,21 @@ describe('offline OAuth2 simulation', () => {
     assert.deepEqual(events.map((token) => token.accessToken), ['a@test', 'b@test']);
   });
 
+  it('keeps a newer cached renewal even when it has the same value as a rejected one', async () => {
+    const auth = new MockOAuth2(() => undefined);
+    const options = { type: 'OAuth2', user: 'a@test' };
+    let calls = 0;
+    const provider: MockOAuthProvision = (_user, _renew, done) => {
+      calls++;
+      done(null, 'fixture', Date.now() + 60000);
+    };
+    const first = await auth.authorize(options, provider, true);
+    await auth.authorize(options, provider, true);
+    auth.discardRejectedRenewal(first);
+    await auth.authorize(options, provider);
+    assert.equal(calls, 2);
+  });
+
   it('refreshes cached entries that expire after provisioning', async () => {
     const auth = new MockOAuth2(() => undefined);
     const options = { type: 'OAuth2', user: 'a@test' };

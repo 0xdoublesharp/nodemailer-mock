@@ -51,6 +51,11 @@ export class MockOAuth2 {
     this.sequence = 0;
   }
 
+  /** A delayed rejection must not evict a newer provision for the same user. */
+  discardRejectedRenewal(token: MockToken | undefined): void {
+    if (token && this.cache.get(token.user)?.token === token) this.cache.delete(token.user);
+  }
+
   async authorize(
     auth: MockOAuthOptions | undefined,
     provision?: MockOAuthProvision,
@@ -90,10 +95,10 @@ export class MockOAuth2 {
     }
     if (generation === this.generation && version === this.versions.get(user)) {
       this.versions.set(user, ++this.writeVersion);
-      if (hasFutureExpiry(token.expires)) this.cache.set(user, { identity, token: { ...token } });
+      if (hasFutureExpiry(token.expires)) this.cache.set(user, { identity, token: Object.freeze(token) });
       else this.cache.delete(user);
       this.emit({ ...token });
     }
-    return { ...token };
+    return token;
   }
 }

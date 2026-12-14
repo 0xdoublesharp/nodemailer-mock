@@ -252,6 +252,38 @@ describe('documented Nodemailer features through the public mock', () => {
     await ordinary.sendMail(message);
   });
 
+  it('discards an expiring token if the simulated renewal is also rejected', async () => {
+    const instance = library.getMockFor(undefined, { simulateDelivery: true });
+    const calls: boolean[] = [];
+    const provisionCallback: library.MockOAuthProvision = (_user, renew, done) => {
+      calls.push(renew);
+      done(null, String(calls.length), Date.now() + 60000);
+    };
+    const transport = instance.createTransport({ auth: { type: 'OAuth2', user: 'user@test', provisionCallback } });
+    const error = Object.assign(new Error('simulated rejection'), { code: 'EAUTH' });
+    instance.mock.queueResult({ error });
+    instance.mock.queueResult({ error });
+    await assert.rejects(transport.sendMail(message), (actual) => actual === error);
+    await transport.sendMail(message);
+    assert.deepEqual(calls, [false, true, false]);
+    assert.equal(instance.mock.getSentMail().length, 1);
+  });
+
+  it('keeps a renewed token if a different simulated failure follows authentication', async () => {
+    const instance = library.getMockFor(undefined, { simulateDelivery: true });
+    const transport = instance.createTransport({ auth: { type: 'OAuth2', user: 'user@test' } });
+    let provisions = 0;
+    const provision: library.MockOAuthProvision = (_user, _renew, done) =>
+      done(null, String(++provisions), Date.now() + 60000);
+    transport.set('oauth2_provision_cb', provision);
+    instance.mock.queueResult({ error: Object.assign(new Error('expired'), { code: 'EAUTH' }) });
+    const failure = new Error('delivery failed');
+    instance.mock.queueResult({ error: failure });
+    await assert.rejects(transport.sendMail(message), (actual) => actual === failure);
+    await transport.sendMail(message);
+    assert.equal(provisions, 2);
+  });
+
   it('uses per-message OAuth credentials only on non-pooled transports', async () => {
     const instance = library.getMockFor(undefined, { simulateDelivery: true });
     const transport = instance.createTransport({ auth: { type: 'OAuth2', user: 'transport@test', accessToken: 'supplied' } });

@@ -11,7 +11,7 @@ import MailMessage from 'nodemailer/lib/mailer/mail-message';
 
 import { messages, createFailResponse, MockInfo, MockResponseMode } from './lib/messages';
 import { copyInfo, createInfo } from './lib/response';
-import { asError } from './lib/errors';
+import { asError, matchesSmtpError } from './lib/errors';
 import { MockTestAccounts } from './lib/test-account';
 import { renderMessage, RenderOptions } from './lib/render';
 import { MockPool, MockPoolOptions } from './lib/pool';
@@ -567,12 +567,17 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       try {
         await check();
       } catch (error) {
-        if (!oauth || (error as { code?: string } | null | undefined)?.code !== 'EAUTH' ||
+        if (!oauth || !matchesSmtpError(error, 'EAUTH') ||
           !this.handlers.isCurrent(context.generation)) throw error;
-        await this.oauth.authorize(auth, provider, true);
+        const renewed = await this.oauth.authorize(auth, provider, true);
         if (!this.handlers.isCurrent(context.generation)) throw error;
         outcome = this.handlers.nextOutcome();
-        await check();
+        try {
+          await check();
+        } catch (retryError) {
+          if (matchesSmtpError(retryError, 'EAUTH')) this.oauth.discardRejectedRenewal(renewed);
+          throw retryError;
+        }
       }
       if (this.settings.simulateDelivery && (email.data.requireTLSExtensionEnabled ||
         (email.data.envelope as { requireTLSExtensionEnabled?: boolean } | undefined)?.requireTLSExtensionEnabled)) {
