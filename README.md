@@ -461,14 +461,15 @@ built library with predictions from Lean and replay observed events in TLA+.
 One replay follows a single send through two token renewals and a pool retry,
 then checks that the next queued result is still available.
 
-The package tests also send the same messages through the mock and
-Nodemailer's offline transports. They compare MIME bytes, JSON, envelopes,
-and message IDs across supported Nodemailer versions.
-
-From a source checkout, run `pnpm run formal:conformance` for those comparisons
-or `pnpm run formal` to include all four model checks. The
+From a source checkout, run `pnpm run formal:conformance` to compare the
+library with Lean and replay the TLA+ traces. Run `pnpm run formal` to
+include all four TLC model checks. The
 [formal verification guide](https://github.com/0xdoublesharp/nodemailer-mock/blob/main/formal/README.md)
 explains the prerequisites, scenarios, and limits of each check.
+
+Run `pnpm run test:package` to compare the packaged mock with Nodemailer's
+offline transports. The tests compare MIME bytes, JSON, envelopes, and
+message IDs. CI repeats them across supported Nodemailer versions.
 
 ## Example tests
 
