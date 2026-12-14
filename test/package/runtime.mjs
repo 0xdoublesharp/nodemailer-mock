@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import defaultExport, { createTransport, getMockFor, mock, mocked } from 'nodemailer-mock';
 import nodemailer from 'nodemailer';
 import { messages } from 'nodemailer-mock/lib/messages';
+import './differential.mjs';
 
 const require = createRequire(import.meta.url);
 const commonjs = require('nodemailer-mock');
@@ -127,6 +128,13 @@ assert.match(output.message.toString(), /compiled MIME/);
 assert.equal(output.messageSize, output.message.length);
 const jsonOutput = await features.createTransport({ jsonTransport: true }).sendMail({ text: 'JSON content' });
 assert.equal(JSON.parse(jsonOutput.message).text, 'JSON content');
+const circular = {};
+circular.self = circular;
+await assert.rejects(features.createTransport({ jsonTransport: true }).sendMail({ metadata: circular }), /circular/i);
+const raw = 'Subject: validation\r\n\r\nhello\r\n';
+const validated = await features.createTransport().sendMail({ raw });
+assert.equal(validated.messageSize, Buffer.byteLength(raw));
+assert.equal(validated.message, undefined);
 await assert.rejects(features.createTransport({ disableFileAccess: true }).sendMail({
   attachments: [{ path: '/missing/consumer-file' }],
 }), /File access rejected/);
@@ -150,11 +158,23 @@ for (const owner of [commonjs, defaultExport]) {
   for (const options of [{ jsonTransport: true }, { streamTransport: true, buffer: true }]) {
     const attachment = Object.freeze({ filename: 'report.pdf', path: 'https://example.invalid/report.pdf' });
     const offline = owner.getMockFor(nodemailer);
-    await offline.createTransport(options).sendMail({ attachments: [attachment] });
+    const transport = offline.createTransport(options);
+    offline.mock.setUnmockedUsePlugins(true);
+    let originals;
+    let descriptor;
+    transport.use('compile', (mail, done) => {
+      originals = mail.data.attachments;
+      descriptor = originals[0];
+      done();
+    });
+    await transport.sendMail({ attachments: [attachment] });
+    const recorded = offline.mock.getSentMail()[0].attachments;
+    assert.equal(recorded, originals);
+    assert.equal(recorded[0], descriptor);
+    assert.deepEqual(recorded, [attachment]);
     for (const href of ['\u00a0http://127.0.0.1:1/nbsp.txt', '\ufeffhttp://127.0.0.1:1/bom.txt']) {
       await offline.createTransport(options).sendMail({ attachments: [{ href }] });
     }
-    assert.equal(offline.mock.getSentMail()[0].attachments[0], attachment);
     await assert.rejects(offline.createTransport({ ...options, disableUrlAccess: true }).sendMail({
       attachments: [{ href: 'http://127.0.0.1:1/must-not-request' }],
     }), /Url access rejected/);

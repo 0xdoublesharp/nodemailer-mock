@@ -1,0 +1,54 @@
+name: Formal verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/verification.yml'
+      - 'formal/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'mjs/**'
+      - 'test/**'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - 'tsconfig.json'
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Elan and TLC
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum --check
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar" | sha256sum --check
+          echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+      - run: pnpm run formal:conformance
+      - if: github.event_name != 'pull_request'
+        run: pnpm run formal:tla
+      - if: github.event_name != 'pull_request'
+        run: pnpm run test:mutation
+      - if: github.event_name != 'pull_request'
+        name: Run longer property tests with a replayable seed
+        run: FC_NUM_RUNS=1000 FC_SEED="$GITHUB_RUN_NUMBER" pnpm run test:properties

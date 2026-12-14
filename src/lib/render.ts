@@ -48,6 +48,12 @@ async function validateRaw<T>(mail: MailMessage<T>): Promise<void> {
   mail.data.raw = Buffer.isBuffer(value) ? value : Buffer.from(value);
 }
 
+async function countBytes(stream: Readable): Promise<RenderResult> {
+  let messageSize = 0;
+  for await (const chunk of stream) messageSize += Buffer.byteLength(chunk);
+  return { messageSize };
+}
+
 /** Render the existing compiled message using Nodemailer's offline transports. */
 export async function renderMessage<T>(mail: MailMessage<T>, options: RenderOptions): Promise<RenderResult> {
   if (!options.streamTransport && !options.jsonTransport && !options.validateContent) return {};
@@ -58,29 +64,31 @@ export async function renderMessage<T>(mail: MailMessage<T>, options: RenderOpti
     const isolated = Object.assign(Object.create(Object.getPrototypeOf(mail)), mail,
       { data: copyData(mail.data) }) as MailMessage<T>;
     if (options.validateContent) await validateRaw(isolated);
-    const transport = new JSONTransport({ jsonTransport: true, skipEncoding: options.skipEncoding });
+    // Stringify here so serialization errors reject this send instead of escaping an asynchronous callback.
+    const transport = new JSONTransport({ jsonTransport: true, skipEncoding: true });
     const info = await new Promise<JSONTransport.SentMessageInfo>((resolve, reject) => {
       transport.send(isolated as unknown as MailMessage<JSONTransport.SentMessageInfo>, (error, result) => {
         if (error) reject(error);
         else resolve(result!);
       });
     });
-    return { message: info.message,
-      ...(typeof info.message === 'string' ? { messageSize: Buffer.byteLength(info.message) } : {}) };
+    if (options.skipEncoding) return { message: info.message };
+    const message = JSON.stringify(info.message);
+    return { message, messageSize: Buffer.byteLength(message) };
   }
-  const transport = new StreamTransport({ streamTransport: true,
-    buffer: options.buffer || options.validateContent, newline: options.newline });
-  const info = await new Promise<StreamTransport.SentMessageInfo>((resolve, reject) => {
+  const transport = new StreamTransport({
+    streamTransport: true, newline: options.newline,
+    buffer: Boolean(options.streamTransport && (options.buffer || options.validateContent)),
+  });
+  return new Promise<RenderResult>((resolve, reject) => {
     transport.send(mail as unknown as MailMessage<StreamTransport.SentMessageInfo>, (error, result) => {
-      if (error) reject(error);
-      else resolve(result!);
+      if (error) return reject(error);
+      const message = result!.message;
+      if (Buffer.isBuffer(message)) {
+        return resolve({ message: options.buffer ? message : Readable.from(message), messageSize: message.length });
+      }
+      // Begin consuming now. Newline transforms can forward errors before an awaiting caller resumes.
+      resolve(options.streamTransport ? { message } : countBytes(message));
     });
   });
-  const message = info.message;
-  if (!Buffer.isBuffer(message)) return { message };
-  if (!options.streamTransport) return { messageSize: message.length };
-  return {
-    message: options.buffer ? message : Readable.from(message),
-    messageSize: message.length,
-  };
 }

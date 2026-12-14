@@ -1,3 +1,5 @@
+import { matchesSmtpError } from './errors';
+
 /** Options for the offline delivery scheduler. No sockets or SMTP sessions are opened. */
 export interface MockPoolOptions {
   maxConnections?: number;
@@ -166,8 +168,7 @@ export class MockPool {
       }
       job.resolve(value);
     } else {
-      const error = value as { code?: string; command?: string } | null;
-      const disconnect = error?.code === 'ECONNECTION' && error.command === 'CONN';
+      const disconnect = matchesSmtpError(value, 'ECONNECTION', 'CONN');
       if (generation === this.generation && !this.closed && disconnect &&
         (this.maxRequeues === -1 || job.requeues < this.maxRequeues)) {
         job.requeues++;

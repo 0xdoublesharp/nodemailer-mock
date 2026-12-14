@@ -29,7 +29,7 @@ theorem maxConnections_pos (input : Option Int) : 0 < maxConnections input :=
 theorem maxMessages_pos (input : Option Int) : 0 < maxMessages input :=
   positiveInteger_pos input 100 (by decide)
 
--- The sentinel -1 enables unlimited retry. The finite model uses a bounded cap.
+-- The sentinel -1 enables unlimited retry.
 def normalizeMaxRequeues (input : Option Int) : Int :=
   match input with
   | some value => if value ≥ -1 then value else 5
@@ -117,5 +117,53 @@ theorem drain_and_complete_preserve_capacity {initial final : PoolState}
   induction steps with
   | refl => exact bounded
   | next _ step ih => exact step_preserves_capacity ih step
+
+-- updateIdle increments the notification number on each change of capacity.
+-- An idle microtask checks both numbers and rechecks capacity when it runs.
+structure Notifications where
+  generation : Nat
+  serial : Nat
+  idle : Bool
+
+def updateIdle (s : Notifications) (idle : Bool) : Notifications :=
+  if s.idle = idle then s else {s with idle, serial := s.serial + 1}
+
+def resetNotifications (s : Notifications) : Notifications :=
+  ⟨s.generation + 1, s.serial + 1, true⟩
+
+def deliverClear (scheduled current : Notifications) : Bool :=
+  scheduled.generation == current.generation
+
+def deliverIdle (scheduled current : Notifications) : Bool :=
+  deliverClear scheduled current && scheduled.serial == current.serial && current.idle
+
+private theorem serial_monotone (s : Notifications) (changes : List Bool) :
+    s.serial ≤ (changes.foldl updateIdle s).serial := by
+  induction changes generalizing s with
+  | nil => exact Nat.le_refl _
+  | cons next rest ih =>
+    apply Nat.le_trans _ (ih (updateIdle s next))
+    unfold updateIdle
+    split <;> simp
+
+theorem busy_invalidates_idle (s : Notifications) (idle : s.idle = true) (changes : List Bool) :
+    deliverIdle s (changes.foldl updateIdle (updateIdle s false)) = false := by
+  have h := serial_monotone (updateIdle s false) changes
+  have old : s.serial < (changes.foldl updateIdle (updateIdle s false)).serial := by
+    simpa [updateIdle, idle, Nat.succ_le_iff] using h
+  simp [deliverIdle, Nat.ne_of_lt old]
+
+theorem reset_suppresses_notifications (s : Notifications) (changes : List Bool) :
+    let current := changes.foldl updateIdle (resetNotifications s)
+    deliverIdle s current = false ∧ deliverClear s current = false := by
+  have same (state : Notifications) :
+      (changes.foldl updateIdle state).generation = state.generation := by
+    induction changes generalizing state with
+    | nil => rfl
+    | cons next rest ih =>
+      rw [List.foldl_cons, ih]
+      unfold updateIdle
+      split <;> rfl
+  simp [deliverIdle, deliverClear, same, resetNotifications]
 
 end Formal.PoolLimits

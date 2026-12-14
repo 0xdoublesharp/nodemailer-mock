@@ -45,8 +45,8 @@ describe('remote attachment mocking', () => {
           });
           const message = await output(info);
           assert.equal(requests, 0);
-          assert.equal(mailer.mock.getSentMail()[0].attachments, attachments);
-          assert.equal(mailer.mock.getSentMail()[0].attachments![0], attachment);
+          // Nodemailer 10.6.3+ makes a per-message copy of the attachment descriptors.
+          assert.deepEqual(mailer.mock.getSentMail()[0].attachments, attachments);
           if (mode.name === 'JSON') {
             const rendered = JSON.parse(message).attachments[0];
             assert.equal(rendered.content, '');
@@ -77,7 +77,7 @@ describe('remote attachment mocking', () => {
       const message = await output(info);
       assert.deepEqual(seen, [remote]);
       assert.equal(requests, 0);
-      assert.equal(mailer.mock.getSentMail()[0].attachments![0], remote);
+      assert.deepEqual(mailer.mock.getSentMail()[0].attachments![0], remote);
       if ('jsonTransport' in transport) {
         const attachments = JSON.parse(message).attachments;
         assert.equal(attachments[0].filename, 'report.pdf');
@@ -109,9 +109,13 @@ describe('remote attachment mocking', () => {
     const mailer = library.getMockFor();
     mailer.mock.setUnmockedUsePlugins(true);
     const transport = mailer.createTransport({ streamTransport: true, buffer: true });
-    transport.use('stream', (mail, done) => { assert.equal(mail.data.attachments![0], attachment); done(); });
-    mailer.mock.setShouldFailCheck((mail) => { assert.equal(mail!.data.attachments![0], attachment); return false; });
+    let original: unknown;
+    transport.use('compile', (mail, done) => { original = mail.data.attachments![0]; done(); });
+    transport.use('stream', (mail, done) => { assert.equal(mail.data.attachments![0], original); done(); });
+    mailer.mock.setShouldFailCheck((mail) => { assert.equal(mail!.data.attachments![0], original); return false; });
     await transport.sendMail({ attachments: [attachment] });
+    assert.deepEqual(original, attachment);
+    assert.equal(mailer.mock.getSentMail()[0].attachments![0], original);
     assert.equal(requests, 0);
   });
 
@@ -124,6 +128,22 @@ describe('remote attachment mocking', () => {
     await new Promise<void>((resolve, reject) => transport.sendMail(message, (actual) => {
       try { assert.equal(actual, error); resolve(); } catch (failure) { reject(failure); }
     }));
+    assert.deepEqual(mailer.mock.getSentMail(), []);
+    assert.equal(requests, 0);
+  });
+
+  it('rejects a falsy fixture failure once without retrying or recording the message', async () => {
+    let calls = 0;
+    const mailer = library.getMockFor(undefined, {
+      resolveRemoteAttachment: async () => {
+        if (++calls === 1) throw null;
+        return 'unexpected retry';
+      },
+    });
+    const transport = mailer.createTransport({ jsonTransport: true });
+    await assert.rejects(transport.sendMail({ attachments: [{ href: 'https://example.test/file' }] }),
+      (error) => error instanceof Error && error.cause === null);
+    assert.equal(calls, 1);
     assert.deepEqual(mailer.mock.getSentMail(), []);
     assert.equal(requests, 0);
   });
@@ -189,7 +209,7 @@ describe('remote attachment mocking', () => {
         assert.equal(result.attachments[0].filename, 'attachment-1.pdf');
         assert.equal(attachment.filename, false);
         assert.equal(Buffer.from(result.attachments[0].content, 'base64').toString(), 'UTF-8 fixture');
-        assert.equal(mailer.mock.getSentMail()[0].attachments![0], attachment);
+        assert.deepEqual(mailer.mock.getSentMail()[0].attachments![0], attachment);
         resolve();
       } catch (failure) { reject(failure); }
     }));
@@ -238,7 +258,7 @@ describe('remote attachment mocking', () => {
       if (typeof filename === 'string') assert.equal(rendered.filename, filename);
       else assert.match(rendered.filename, filename);
       assert.equal(Buffer.from(rendered.content, 'base64').toString(), 'fixture');
-      assert.equal(mailer.mock.getSentMail().at(-1)!.attachments![0], attachment);
+      assert.deepEqual(mailer.mock.getSentMail().at(-1)!.attachments![0], attachment);
     }
     const boxedPath = { path: new String('http://127.0.0.1:9/boxed-path.txt') as unknown as string };
     const boxedInfo = await transport.sendMail({ attachments: [boxedPath] });
@@ -272,7 +292,7 @@ describe('remote attachment mocking', () => {
       } else {
         assert.ok(info.messageSize || (await output(info)).includes('nodemailer-mock-attachment-tests.ts'));
       }
-      assert.equal(mailer.mock.getSentMail()[0].attachments![0], attachment);
+      assert.deepEqual(mailer.mock.getSentMail()[0].attachments![0], attachment);
     }
     assert.equal(requests, 0);
   });
@@ -296,6 +316,32 @@ describe('remote attachment mocking', () => {
         assert.equal(mailer.mock.getSentMail()[0].attachments![1], added);
       }
     }
+    assert.equal(requests, 0);
+  });
+
+  it('renders in-place stream plugin edits without reusing stale attachment metadata or bytes', async () => {
+    const resolved: string[] = [];
+    const mailer = library.getMockFor(undefined, {
+      resolveRemoteAttachment: ({ href }) => { resolved.push(href!); return href!; },
+    });
+    mailer.mock.setUnmockedUsePlugins(true);
+    const transport = mailer.createTransport({ jsonTransport: true });
+    transport.use('stream', (mail, done) => {
+      const [renamed, local, redirected] = mail.data.attachments!;
+      renamed.filename = 'new.txt';
+      delete local.href;
+      local.content = 'inline';
+      redirected.href = 'https://example.test/updated';
+      done();
+    });
+    const sources = ['rename', 'local', 'redirect'].map((name) => 'https://example.test/' + name);
+    const info = await transport.sendMail({ attachments: sources.map((href) => ({ href })) });
+    const attachments = JSON.parse(await output(info)).attachments;
+    assert.equal(attachments[0].filename, 'new.txt');
+    assert.equal(Buffer.from(attachments[0].content, 'base64').toString(), sources[0]);
+    assert.equal(attachments[1].content, 'inline');
+    assert.equal(Buffer.from(attachments[2].content, 'base64').toString(), 'https://example.test/updated');
+    assert.deepEqual(resolved, [...sources, 'https://example.test/updated']);
     assert.equal(requests, 0);
   });
 

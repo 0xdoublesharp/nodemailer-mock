@@ -37,6 +37,15 @@ describe('documented Nodemailer features through the public mock', () => {
     assert.match(data, /hello/);
   });
 
+  it('rejects circular JSON output without recording the message', async () => {
+    const instance = library.getMockFor();
+    const transport = instance.createTransport({ jsonTransport: true });
+    const metadata = { self: undefined as unknown };
+    metadata.self = metadata;
+    await assert.rejects(transport.sendMail({ ...message, metadata } as typeof message), /circular/i);
+    assert.deepEqual(instance.mock.getSentMail(), []);
+  });
+
   it('validates message content only when requested and keeps failures out of history', async () => {
     const invalid = { ...message, attachments: [{ path: '/tmp/nodemailer-mock-feature-missing-file' }] };
     const ordinary = library.getMockFor();
@@ -250,6 +259,38 @@ describe('documented Nodemailer features through the public mock', () => {
     const ordinary = library.getMockFor().createTransport({ auth: { type: 'OAuth2', user: 'user@test',
       provisionCallback: () => { throw new Error('provider must not run'); } } });
     await ordinary.sendMail(message);
+  });
+
+  it('discards an expiring token if the simulated renewal is also rejected', async () => {
+    const instance = library.getMockFor(undefined, { simulateDelivery: true });
+    const calls: boolean[] = [];
+    const provisionCallback: library.MockOAuthProvision = (_user, renew, done) => {
+      calls.push(renew);
+      done(null, String(calls.length), Date.now() + 60000);
+    };
+    const transport = instance.createTransport({ auth: { type: 'OAuth2', user: 'user@test', provisionCallback } });
+    const error = Object.assign(new Error('simulated rejection'), { code: 'EAUTH' });
+    instance.mock.queueResult({ error });
+    instance.mock.queueResult({ error });
+    await assert.rejects(transport.sendMail(message), (actual) => actual === error);
+    await transport.sendMail(message);
+    assert.deepEqual(calls, [false, true, false]);
+    assert.equal(instance.mock.getSentMail().length, 1);
+  });
+
+  it('keeps a renewed token if a different simulated failure follows authentication', async () => {
+    const instance = library.getMockFor(undefined, { simulateDelivery: true });
+    const transport = instance.createTransport({ auth: { type: 'OAuth2', user: 'user@test' } });
+    let provisions = 0;
+    const provision: library.MockOAuthProvision = (_user, _renew, done) =>
+      done(null, String(++provisions), Date.now() + 60000);
+    transport.set('oauth2_provision_cb', provision);
+    instance.mock.queueResult({ error: Object.assign(new Error('expired'), { code: 'EAUTH' }) });
+    const failure = new Error('delivery failed');
+    instance.mock.queueResult({ error: failure });
+    await assert.rejects(transport.sendMail(message), (actual) => actual === failure);
+    await transport.sendMail(message);
+    assert.equal(provisions, 2);
   });
 
   it('uses per-message OAuth credentials only on non-pooled transports', async () => {

@@ -4,6 +4,10 @@ import { messages, MockInfo, MockResponseMode, RealisticMockSentMessageInfo } fr
 /** Copy mutable result fields at both configuration and delivery boundaries. */
 export function copyInfo<Mode extends MockResponseMode>(info: Partial<MockInfo<Mode>>): Partial<MockInfo<Mode>> {
   const copy = { ...info };
+  // An optional field can be explicitly cleared by a queued result. Required fields need a fallback.
+  for (const field of ['accepted', 'rejected', 'pending', 'messageId', 'envelope', 'response'] as const) {
+    if (copy[field] === undefined) delete copy[field];
+  }
   for (const field of ['accepted', 'rejected', 'pending', 'ehlo'] as const) {
     if (copy[field]) copy[field] = [...copy[field]];
   }
@@ -24,14 +28,16 @@ export function createInfo<Mode extends MockResponseMode>(
   mode: MockResponseMode,
   response: string
 ): MockInfo<Mode> {
-  let info: MockInfo<MockResponseMode> = messages.info();
-  if (mode === 'realistic') {
-    const envelope = email.message?.getEnvelope() ?? { from: '', to: [] };
-    info = {
-      messageId: email.message?.messageId() ?? info.messageId,
-      envelope: { from: envelope.from || '', to: [...envelope.to] },
-      accepted: [...envelope.to], rejected: [], pending: [], response,
-    } satisfies RealisticMockSentMessageInfo;
+  if (mode !== 'realistic') {
+    const info = messages.info();
+    info.response = response;
+    return info as MockInfo<Mode>;
   }
-  return { ...info, response } as MockInfo<Mode>;
+  const envelope = email.message?.getEnvelope() ?? { from: '', to: [] };
+  const info: RealisticMockSentMessageInfo = {
+    messageId: email.message?.messageId() ?? messages.info().messageId,
+    envelope: { from: envelope.from || '', to: [...envelope.to] },
+    accepted: [...envelope.to], rejected: [], pending: [], response,
+  };
+  return info as MockInfo<Mode>;
 }

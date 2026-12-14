@@ -120,14 +120,14 @@ describe('offline MIME and JSON rendering', () => {
     assert.equal(original.from, 'Sender <sender@example.com>');
     assert.equal(original.text, 'body');
     assert.equal(original.raw, raw);
-    assert.equal(original.attachments![0], attachment);
+    assert.deepEqual(original.attachments![0], attachment);
     assert.ok(Buffer.isBuffer(attachment.content));
     assert.equal(attachment.content.toString(), 'attachment');
     assert.equal('contentType' in attachment, false);
     const normalized = info.message as Mail.Options & { metadata: Metadata; error: Error };
     assert.notEqual(normalized, original);
     assert.notEqual(normalized.attachments, original.attachments);
-    assert.notEqual(normalized.attachments![0], attachment);
+    assert.notEqual(normalized.attachments![0], original.attachments![0]);
     assert.equal(normalized.metadata, metadata);
     assert.equal(normalized.error, error);
     assert.equal(normalized.raw, raw);
@@ -204,6 +204,26 @@ describe('offline MIME and JSON rendering', () => {
     assert.equal(info.message, undefined);
     assert.ok(info.messageSize! > 0);
     assert.equal(reads, 1);
+  });
+
+  it('rejects an early MIME transform error during validation with newline conversion', async () => {
+    const failure = new Error('early transform');
+    const result = render({ text: 'body' }, { validateContent: true, newline: 'unix' }, (transport) => {
+      transport.use('stream', (mail, done) => {
+        mail.message.transform(() => new Transform({ transform(_chunk, _encoding, callback) { callback(failure); } }));
+        done();
+      });
+    });
+    await assert.rejects(result, (error) => error === failure);
+  });
+
+  it('counts validation-only MIME bytes just like buffered output', async () => {
+    const raw = 'Subject: test\r\n\r\n' + 'é'.repeat(65536) + '\r\n';
+    const buffered = await render({ raw }, { streamTransport: true, buffer: true });
+    const validated = await render({ raw: Readable.from([raw]) }, { validateContent: true, buffer: true });
+    assert.equal(validated.messageSize, buffered.messageSize);
+    assert.equal(validated.messageSize, Buffer.byteLength(raw));
+    assert.equal(validated.message, undefined);
   });
 
   it('returns a readable copy after validating streamed output', async () => {

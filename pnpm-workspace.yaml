@@ -3,14 +3,11 @@ allowBuilds:
   unrs-resolver: false
 overrides:
   '@babel/core': ^7.29.7
-  '@istanbuljs/load-nyc-config>js-yaml': ^4.3.2
-  brace-expansion@1: ~1.1.21
-  brace-expansion@2: ~2.1.7
-  brace-expansion@5: ~5.0.12
+  '@istanbuljs/load-nyc-config>js-yaml': ^4.3.3
+  brace-expansion@5: ~5.1.4
   anymatch>picomatch: ~2.3.2
-  istanbul-lib-processinfo>uuid: ~14.0.1
   ts-node>diff: ~4.0.4
-  vite: ~8.3.5
-  'glob@>=9 <14.0.2': ~14.0.3
-  minimatch@<11.0.1: ~11.0.4
-  postcss>source-map-js: ~1.2.2
+  vite: ~8.4.2
+  'glob@>=9 <14.0.6': ~14.0.9
+  minimatch@<11.0.10: ~11.0.12
+  postcss>source-map-js: ~1.3.0

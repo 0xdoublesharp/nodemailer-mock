@@ -11,6 +11,39 @@ for 2.0.11 and 2.0.14 also include follow-up commits present in their release ta
 
 ## Unreleased
 
+## [2.3.3](https://github.com/0xdoublesharp/nodemailer-mock/compare/v2.3.2...v2.3.3) - 2026-12-14
+
+No migration is required. The public API and supported Nodemailer versions
+are unchanged.
+
+### Added
+
+- Compare the built library with Lean predictions and replay pooled delivery
+  events in TLA+. Extend the models to cover resets, unlimited retries, pool
+  notifications, OAuth2 token reuse, and attachment changes.
+- Add property and mutation tests and compare the packaged mock with
+  Nodemailer's offline MIME and JSON transports across supported versions.
+
+### Changed
+
+- Update the development baseline to Nodemailer 10.6.6, pnpm to 12.29.0, and
+  refresh the test, lint, and coverage dependencies.
+- Skip redundant result creation and rendering on ordinary sends. Count MIME
+  bytes during validation without buffering the whole message when no output is requested.
+
+### Fixed
+
+- Report JSON serialization errors, envelope read errors, and attachment
+  resolver failures through the send callback or Promise.
+- Honor stream plugin edits to JSON attachments. Resolve fresh bytes when the
+  plugin changes the URL or replaces the attachment object.
+- Preserve errors from other JavaScript contexts and keep new one-time
+  failures intact when a failure check resets the mock.
+- Keep required result fields defined when an override is `undefined`.
+  Optional metadata can still be cleared for one send.
+- Keep the simulated pool running when error metadata throws and discard
+  renewed OAuth2 tokens rejected by the simulated server.
+
 ## [2.3.2](https://github.com/0xdoublesharp/nodemailer-mock/compare/v2.3.1...v2.3.2) - 2026-11-23
 
 ### Added

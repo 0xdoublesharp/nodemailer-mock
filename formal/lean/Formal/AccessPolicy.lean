@@ -170,4 +170,46 @@ theorem ordinary_send_preserves_unread_attachment (policy : AccessPolicy) (attac
     prepareAttachment policy false false attachment = .pass := by
   simp [prepareAttachment, remoteUrl, disabled]
 
+-- After a .substitute decision, each send keeps the normalized URL and bytes
+-- under the attachment object's identity. JSON normalization can revisit the
+-- same object after a stream plugin has edited its URL or other metadata.
+abbrev Fixtures := Nat → Option (String × String)
+
+structure RenderedFixture where
+  filename : String
+  bytes : String
+  requests : List String
+
+def substituteFixture (cache : Fixtures) (object : Nat) (url filename freshBytes : String) :
+    Fixtures × RenderedFixture :=
+  match cache object with
+  | some (previous, bytes) =>
+    if previous = url then (cache, ⟨filename, bytes, []⟩) else resolve
+  | none => resolve
+where
+  resolve : Fixtures × RenderedFixture :=
+    (fun key => if key = object then some (url, freshBytes) else cache key,
+      ⟨filename, freshBytes, [url]⟩)
+
+theorem unchanged_url_reuses_bytes (cache : Fixtures) (object : Nat)
+    (url filename original fresh : String) (cached : cache object = some (url, original)) :
+    substituteFixture cache object url filename fresh = (cache, ⟨filename, original, []⟩) := by
+  simp [substituteFixture, cached]
+
+theorem changed_url_refreshes_once (cache : Fixtures) (object : Nat)
+    (oldUrl url original fresh next firstName nextName : String)
+    (cached : cache object = some (oldUrl, original)) (changed : oldUrl ≠ url) :
+    let first := substituteFixture cache object url firstName fresh
+    first.2 = ⟨firstName, fresh, [url]⟩ ∧
+      substituteFixture first.1 object url nextName next = (first.1, ⟨nextName, fresh, []⟩) := by
+  simp [substituteFixture, cached, changed, substituteFixture.resolve]
+
+theorem other_fixtures_unchanged (cache : Fixtures) (object other : Nat)
+    (url filename fresh : String) (distinct : other ≠ object) :
+    (substituteFixture cache object url filename fresh).1 other = cache other := by
+  unfold substituteFixture
+  split
+  · split <;> simp [substituteFixture.resolve, distinct]
+  · simp [substituteFixture.resolve, distinct]
+
 end Formal.AccessPolicy

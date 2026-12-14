@@ -12,7 +12,7 @@ export interface RemoteAttachmentOptions {
 
 interface PreparedAttachments {
   original: Mail.Options;
-  replacements: Map<Mail.Attachment, Mail.Attachment>;
+  fixtures: Map<Mail.Attachment, { url: string; content: Buffer }>;
 }
 
 /** Isolate content used for rendering from the attachment options recorded by the mock. */
@@ -37,16 +37,22 @@ export class MockAttachments {
 
   private async substitute<T>(mail: MailMessage<T>, attachments: Mail.Attachment[],
     remote: { attachment: Mail.Attachment; url: URL }[]): Promise<void> {
-    const replacements = this.prepared.get(mail)?.replacements ?? new Map<Mail.Attachment, Mail.Attachment>();
+    const fixtures = this.prepared.get(mail)?.fixtures ?? new Map<Mail.Attachment, { url: string; content: Buffer }>();
+    const replacements = new Map<Mail.Attachment, Mail.Attachment>();
     for (const { attachment, url } of remote) {
-      if (replacements.has(attachment)) continue;
-      const content = this.rendersContent && this.options.resolveRemoteAttachment
-        ? await this.options.resolveRemoteAttachment({ ...attachment }) : Buffer.alloc(0);
+      // Plugins may edit the original descriptor after compilation. Reuse only the bytes for the same URL.
+      let fixture = fixtures.get(attachment);
+      if (fixture?.url !== url.href) {
+        const content = this.rendersContent && this.options.resolveRemoteAttachment
+          ? await this.options.resolveRemoteAttachment({ ...attachment }) : Buffer.alloc(0);
+        fixture = { url: url.href, content: Buffer.from(content) };
+        fixtures.set(attachment, fixture);
+      }
       const replacement: Mail.Attachment = {
         ...attachment,
         filename: attachment.filename ?? (url.pathname.split('/').pop() || undefined),
         contentType: attachment.contentType || detectMimeType(attachment.filename || url.pathname),
-        content: Buffer.from(content),
+        content: fixture.content,
       };
       // URL and encoding fields would make Nodemailer resolve or decode the fixture again.
       delete replacement.href;
@@ -54,7 +60,7 @@ export class MockAttachments {
       delete replacement.encoding;
       replacements.set(attachment, replacement);
     }
-    this.prepared.set(mail, { original: mail.data, replacements });
+    this.prepared.set(mail, { original: mail.data, fixtures });
     mail.data = { ...mail.data,
       attachments: attachments.map((attachment) => replacements.get(attachment) ?? attachment) };
   }
@@ -65,12 +71,13 @@ export class MockAttachments {
   }
 
   async forRendering<T>(mail: MailMessage<T>, json: boolean): Promise<MailMessage<T>> {
-    const prepared = this.prepared.get(mail);
     const isolated = Object.assign(Object.create(Object.getPrototypeOf(mail)), mail) as MailMessage<T>;
+    if (!json) return isolated;
+    const prepared = this.prepared.get(mail);
     if (prepared) this.prepared.set(isolated, prepared);
     // Stream plugins may have changed JSON attachment data after MIME compilation.
     await this.prepare(isolated);
-    if (json && isolated.data.attachments) {
+    if (isolated.data.attachments) {
       // JSONTransport resolves href first. Use the same path precedence as MIME.
       const attachments = isolated.data.attachments.map((attachment) => {
         if (!attachment.path || !attachment.href) return attachment;
