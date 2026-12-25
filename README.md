@@ -12,7 +12,7 @@ without delivering email.
 
 [Changelog](https://github.com/0xdoublesharp/nodemailer-mock/blob/main/CHANGELOG.md) · [Contributing](https://github.com/0xdoublesharp/nodemailer-mock/blob/main/CONTRIBUTING.md) · [Formal verification](#formal-verification) · [Coverage report](https://0xdoublesharp.github.io/nodemailer-mock/coverage/)
 
-Compatible with Nodemailer 6 through 10. The
+Compatible with Nodemailer 6 through 11. The
 [CI matrix](https://github.com/0xdoublesharp/nodemailer-mock/blob/main/.github/workflows/ci.yml)
 tests Node.js 22 and 24. Use a Node.js version supported by your Nodemailer
 release. For security fixes, use the latest patched release of Nodemailer's
@@ -46,7 +46,7 @@ yarn add -D nodemailer nodemailer-mock
 | --- | --- |
 | 6 or 7 | Install `@types/nodemailer` for the same major. |
 | 8 or 9 | Install `@types/nodemailer@8`. |
-| 10 | Use the bundled declarations. Remove `@types/nodemailer` to avoid conflicts. |
+| 10 or 11 | Use the bundled declarations. Remove `@types/nodemailer` to avoid conflicts. |
 
 ## Quick start
 
@@ -139,7 +139,8 @@ options in `mock.getSentMail()` without calling the underlying transport's
 `verify()` and `close()` are mocked by default. Use
 `mock.setMockedVerify(false)` or `mock.setMockedClose(false)` to call the
 underlying transport when available. Real verification can connect to the
-configured mail server.
+configured mail server. An unmocked `close()` passes on its arguments, such as
+`{ force: true }` for a pooled transport.
 
 ### Realistic results and queued outcomes
 
@@ -201,6 +202,22 @@ For required result fields such as `accepted` and `messageId`, an override of
 `undefined` leaves the previous value in place. To clear optional metadata for
 one send, use a queued override such as `{ info: { messageTime: undefined } }`.
 
+### Invalid addresses
+
+Nodemailer 11 refuses malformed addresses that earlier versions repaired, such as
+`jane@example.test Jane`. The mock follows the Nodemailer version you install. See
+the [Nodemailer 11 upgrade guide](https://nodemailer.com/guides/upgrading-to-v11)
+for the address rules.
+
+With Nodemailer 11, a send fails with `EENVELOPE` when the sender is invalid or
+none of the recipients is valid. The mock doesn't record the message. The send
+uses up its queued outcome, but a one-time failure stays set for the next send.
+
+If some recipients are valid, the send succeeds and lists the refused ones in
+`info.rejected` and `info.rejectedErrors`. In the default response mode,
+`info.rejected` also contains its `'rejected'` placeholder. Errors you configure
+are returned unchanged, without the refused recipients.
+
 ### Offline test accounts
 
 `createTestAccount()` returns a deterministic account with reserved `.test`
@@ -256,8 +273,9 @@ console.log(info.message.toString('utf8'));
 
 When rendering or validating a message, the mock substitutes empty content
 for HTTP(S) attachment URLs supplied as `href` or `path`. The rendered attachment
-uses the supplied filename and content type when present. `mock.getSentMail()`
-retains the original attachment options, including their URLs.
+uses the supplied filename and content type when present. Without a filename, it
+uses the last segment of the URL path as written. `mock.getSentMail()` retains
+the original attachment options, including their URLs.
 
 To render fixture content, configure `resolveRemoteAttachment` on the mock
 factory. It receives the attachment options and returns a string or Buffer,
@@ -468,8 +486,8 @@ include all four TLC model checks. The
 explains the prerequisites, scenarios, and limits of each check.
 
 Run `pnpm run test:package` to compare the packaged mock with Nodemailer's
-offline transports. The tests compare MIME bytes, JSON, envelopes, and
-message IDs. CI repeats them across supported Nodemailer versions.
+offline transports. The tests compare MIME bytes, JSON, envelopes, message IDs,
+and refused addresses. CI repeats them across supported Nodemailer versions.
 
 ## Example tests
 

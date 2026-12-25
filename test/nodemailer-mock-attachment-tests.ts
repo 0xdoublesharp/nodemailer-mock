@@ -248,9 +248,15 @@ describe('remote attachment mocking', () => {
       ['http:127.0.0.1:12345/slashless.txt', 'slashless.txt'],
       [String.raw`http:\\example.test\backslash.txt`, 'backslash.txt'],
       ['https://example.test/fragment.txt?q=1#part', 'fragment.txt'],
+      ['https://example.test/quarterly report.txt', 'quarterly report.txt'],
+      ['https://example.test/r\u00e9sum\u00e9.txt', 'r\u00e9sum\u00e9.txt'],
+      ['https://example.test/encoded%20name.txt', 'encoded%20name.txt'],
+      ['https://user:secret@example.test/signed.txt?token=secret', 'signed.txt'],
       [new URL('https://example.test/object.txt'), 'object.txt'],
       [new String('http://127.0.0.1:9/boxed-href.txt'), 'boxed-href.txt'],
       ['https://example.test/', /^attachment-1\./],
+      ['https://user:secret@example.test', /^attachment-1\./],
+      ['https://user:secret@example.test?token=a/b', /^attachment-1\./],
     ] as const) {
       const attachment = { href: source as string };
       const info = await transport.sendMail({ attachments: [attachment] });

@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { packPackage } from './pack.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const declarationVersions = { 6: '6.4.24', 7: '7.0.12', 8: '8.0.2', 9: '8.0.2', 10: null };
+const declarationVersions = { 6: '6.4.24', 7: '7.0.12', 8: '8.0.2', 9: '8.0.2', 10: null, 11: null };
 const require = createRequire(import.meta.url);
 const version = process.argv[2] ?? require('nodemailer/package.json').version;
 const major = Number(version.split('.')[0]);
-if (!/^(6|7|8|9|10)\.\d+\.\d+$/.test(version) || process.argv.length > 3) {
-  throw new Error('Usage: pnpm run test:package [exact Nodemailer 6-10 version]');
+if (!/^(6|7|8|9|10|11)\.\d+\.\d+$/.test(version) || process.argv.length > 3) {
+  throw new Error('Usage: pnpm run test:package [exact Nodemailer 6-11 version]');
 }
 const declarationVersion = declarationVersions[major];
 const { packageManager } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));

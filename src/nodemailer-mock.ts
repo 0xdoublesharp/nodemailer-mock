@@ -11,7 +11,7 @@ import MailMessage from 'nodemailer/lib/mailer/mail-message';
 
 import { messages, createFailResponse, MockInfo, MockResponseMode } from './lib/messages';
 import { copyInfo, createInfo } from './lib/response';
-import { asError, matchesSmtpError } from './lib/errors';
+import { asError, matchesSmtpError, standInError } from './lib/errors';
 import { MockTestAccounts } from './lib/test-account';
 import { renderMessage, RenderOptions } from './lib/render';
 import { MockPool, MockPoolOptions } from './lib/pool';
@@ -61,6 +61,7 @@ interface SendContext<Mode extends MockResponseMode> {
 
 interface ActiveSend<Mode extends MockResponseMode> extends SendContext<Mode> {
   policy: AccessPolicy;
+  failure?: { error: Error; standIn: Error };
 }
 
 // A shared async scope avoids retaining one AsyncLocalStorage instance per transporter.
@@ -417,7 +418,11 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
   private handlers;
   private readonly _sends = new WeakMap<MailMessage<MockInfo<Mode>>, ActiveSend<Mode>>();
 
-  public withSendContext<T>(data: Mail.Options, send: (options: Mail.Options) => T, fail: (error: Error) => T): T {
+  public withSendContext<T>(
+    data: Mail.Options,
+    send: (options: Mail.Options, original: (error: Error) => Error) => T,
+    fail: (error: Error) => T
+  ): T {
     const policy = this.accessPolicy(data);
     const context: ActiveSend<Mode> = { ...this.handlers.beginSend(), policy };
     return sendInvocation.run(context, () => {
@@ -426,7 +431,8 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       } catch (error) {
         return fail(asError(error, 'Message preparation failed'));
       }
-      return send({ ...data, ...enforcedAccessPolicy(policy) });
+      return send({ ...data, ...enforcedAccessPolicy(policy) }, (error) =>
+        context.failure?.standIn === error ? context.failure.error : error);
     });
   }
 
@@ -530,7 +536,8 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
   ): void {
     // indicate that sendMail() has been called
     debug('transporter.send', { rendersContent: this.rendersContent, pooled: Boolean(this.pool) });
-    const context = this._sends.get(email) ?? this.handlers.beginSend();
+    const active = this._sends.get(email);
+    const context = active ?? this.handlers.beginSend();
     const accessPolicy = this.reassertAccess(email);
     this._sends.delete(email);
     let compiledId: string | undefined;
@@ -538,6 +545,7 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
     let outcome = context.outcome;
     let attempted = false;
     let configured = false;
+    let generated: Error | undefined;
     const deliver = async () => {
       if (attempted) {
         if (this.handlers.isCurrent(context.generation)) outcome = this.handlers.nextOutcome();
@@ -607,8 +615,9 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       }
       info = { ...rendered, ...info };
       if (this.settings.simulateDelivery && !info.accepted.length && info.rejected.length) {
-        throw Object.assign(new Error('All recipients were rejected'), { code: 'EENVELOPE', command: 'RCPT TO',
-          rejected: [...info.rejected], rejectedErrors: info.rejectedErrors && [...info.rejectedErrors] });
+        throw generated = Object.assign(new Error('All recipients were rejected'), { code: 'EENVELOPE',
+          command: 'RCPT TO', rejected: [...info.rejected],
+          rejectedErrors: info.rejectedErrors && [...info.rejectedErrors] });
       }
       this.handlers.addSentMail(sent, context.generation);
       return info;
@@ -628,7 +637,10 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
       const failure = asError(error, 'Failure check threw a non-Error value');
       if (info) info = { ...info, response: failure };
       debug('transporter.send', 'FAIL');
-      return callback && callback(failure, info!);
+      // sendMail() swaps the stand-in back. Direct transport callers receive the original.
+      const standIn = active && failure !== generated ? standInError(failure) : undefined;
+      if (standIn) active!.failure = { error: failure, standIn };
+      return callback && callback(standIn ?? failure, info!);
     });
   }
 
@@ -668,7 +680,7 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
     return this.pool ? this.pool.isIdle() : this._isIdle;
   }
 
-  close() {
+  close(...args: unknown[]): void {
     this._closeCallCount += 1;
     this.handlers.incrementCloseCallCount();
     this.pool?.close();
@@ -680,7 +692,7 @@ export class NodemailerMockTransport<Mode extends MockResponseMode = 'legacy'> i
     const { mock: parent } = this.nodemailermock;
 
     if (this.realmailer && !parent.isMockedClose()) {
-      this.realmailer.close();
+      this.realmailer.close(...args as Parameters<Transporter['close']>);
     }
   }
 
@@ -768,9 +780,9 @@ export class NodemailerMockMail<Mode extends MockResponseMode = 'legacy'>
     mailOptions: Mail.Options,
     callback?: (err: Error | null, info: MockInfo<Mode>) => void
   ): Promise<MockInfo<Mode>> | void {
-    return this.transporter.withSendContext(mailOptions, (data) => callback
-      ? super.sendMail(data, callback)
-      : super.sendMail(data), (error) => {
+    return this.transporter.withSendContext(mailOptions, (data, original) => callback
+      ? super.sendMail(data, (error, info) => callback(error && original(error), info))
+      : super.sendMail(data).catch((error) => { throw original(error); }), (error) => {
       if (!callback) return Promise.reject(error);
       process.nextTick(() => callback(error, undefined!));
     });

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import * as nodemailer from 'nodemailer';
 import MailMessage from 'nodemailer/lib/mailer/mail-message';
-import { getMockFor, MockSentMessageInfo, NodemailerMockTransport } from '../src/nodemailer-mock';
+import { getMockFor, MockSentMessageInfo, MockSmtpError, NodemailerMockTransport } from '../src/nodemailer-mock';
 import { messages } from '../src/lib/messages';
 
 describe('runtime isolation and response simulation', () => {
@@ -425,4 +425,73 @@ describe('runtime isolation and response simulation', () => {
     assert.equal(instance.mock.getSuccessResponse(), 'base');
   });
 
+  describe('addresses refused by Nodemailer', () => {
+    const partial = { from: 'sender@example.test', to: ['valid@example.test', 'refused@example.test Name'] };
+    const throwing = (field: string) => () => Object.defineProperty(new Error('unreadable'), field, {
+      get() { throw new Error('getter'); },
+    });
+    const configured: [string, () => Error][] = [
+      ['shared', () => Object.assign(new Error('configured'), { rejected: ['configured@example.test'] })],
+      ['frozen', () => Object.freeze(Object.assign(new Error('frozen'), { rejected: ['frozen@example.test'] }))],
+      ['list-throwing', throwing('rejected')],
+      ['message-throwing', throwing('message')],
+    ];
+    for (const [name, create] of configured) {
+      it(`returns a ${name} configured error unchanged through promises and callbacks`, async () => {
+        const error = create();
+        const keys = Reflect.ownKeys(error);
+        const instance = getMockFor(undefined, { responseMode: 'realistic' });
+        const transport = instance.createTransport();
+        instance.mock.setFailResponse(error);
+        instance.mock.setShouldFail(true);
+        const promised = () => assert.rejects(transport.sendMail(partial), (actual) => actual === error);
+        const called = () => new Promise<void>((resolve, reject) => transport.sendMail(partial, (actual, info) => {
+          try {
+            assert.equal(actual, error);
+            assert.equal(info?.response ?? error, error);
+            resolve();
+          } catch (failure) { reject(failure); }
+        }));
+        await promised();
+        await called();
+        instance.mock.queueResult({ error });
+        await promised();
+        instance.mock.setShouldFailCheck(() => { throw error; });
+        await promised();
+        assert.deepEqual(Reflect.ownKeys(error), keys);
+        if (!name.endsWith('throwing')) {
+          assert.deepEqual((error as MockSmtpError).rejected, [`${name === 'shared' ? 'configured' : name}@example.test`]);
+        }
+        assert.equal(instance.mock.getSentMail().length, 0);
+      });
+    }
+
+    it('reports refused recipients next to accepted ones', async () => {
+      const instance = getMockFor(undefined, { responseMode: 'realistic' });
+      const info = await instance.createTransport().sendMail(partial);
+      assert.deepEqual(info.accepted, ['valid@example.test']);
+      assert.deepEqual(info.rejected, ['refused@example.test Name']);
+      assert.equal(info.rejectedErrors?.[0].recipient, 'refused@example.test Name');
+      assert.equal(instance.mock.getSentMail().length, 1);
+    });
+
+    it('adds refused recipients to a simulated rejection of every other recipient', async () => {
+      const instance = getMockFor(undefined, { responseMode: 'realistic', simulateDelivery: true });
+      instance.mock.queueResult({ info: { accepted: [], rejected: ['valid@example.test'] } });
+      await assert.rejects(instance.createTransport().sendMail(partial), {
+        code: 'EENVELOPE', rejected: ['valid@example.test', 'refused@example.test Name'],
+      });
+    });
+
+    it('fails without recording a message or using a one-time failure when no address is valid', async () => {
+      const instance = getMockFor();
+      const transport = instance.createTransport();
+      instance.mock.setShouldFailOnce();
+      for (const invalid of [{ from: 'a@example.test@example.org' }, { to: 'refused@example.test Name' }]) {
+        await assert.rejects(transport.sendMail({ ...partial, ...invalid }), { code: 'EENVELOPE' });
+      }
+      assert.equal(instance.mock.isShouldFailOnce(), true);
+      assert.deepEqual(instance.mock.getSentMail(), []);
+    });
+  });
 });

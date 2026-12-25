@@ -98,7 +98,7 @@ the tools and explains how to reproduce a failure.
 - [ ] Confirm all checks pass. Investigate audit warnings and record unresolved
   findings for maintainer review.
 - [ ] For transport, module-loading, type, or peer-range changes, test every
-  supported Nodemailer major, currently 6 through 10, on both Node.js versions. Use isolated
+  supported Nodemailer major, currently 6 through 11, on both Node.js versions. Use isolated
   temporary checkouts or consumers with exact tested dependency versions, leaving
   the release lockfile unchanged. Run regression tests and CommonJS/ESM TypeScript
   fixtures as well as a basic send. Record exact Node.js and Nodemailer versions.
@@ -108,13 +108,13 @@ the tools and explains how to reproduce a failure.
   branch, function, and line coverage thresholds.
 
 CI checks the locked development dependencies and packaged consumers on Node.js
-22 and 24 with Nodemailer 6.10.1, 7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.6. Run
-`pnpm run test:package` with the final locked development version too. To check a
+22 and 24 with Nodemailer 6.10.1, 7.0.13, 8.0.11, 9.1.1, 10.0.9, 10.6.11, and
+11.1.0. Run `pnpm run test:package` with the final locked development version too. To check a
 specific baseline locally, pass its exact version, such as
 `pnpm run test:package 6.10.1`. This tests runtime behavior and CommonJS/ESM
 TypeScript imports by package name without changing the release lockfile.
 Each consumer also compares the mock with its installed Nodemailer version
-using the same offline MIME and JSON fixtures.
+using the same offline MIME, JSON, and address fixtures.
 
 CI generates `coverage/lcov.info` once per run. The coverage job uploads it to
 Codecov using GitHub OIDC, and the reusable coverage workflow builds the Doublcov

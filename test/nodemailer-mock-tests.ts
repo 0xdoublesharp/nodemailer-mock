@@ -238,6 +238,24 @@ describe('Testing nodemailer-mock...', () => {
       expect(defaults).to.deep.equal({ from: 'sender@example.com', subject: 'Default subject' });
     });
 
+    it('should pass close arguments to the real transport', () => {
+      const testMock = mocked.getMockFor(nodemailer);
+      const closeCalls: unknown[][] = [];
+      const transport = testMock.createTransport({
+        name: 'close arguments',
+        version: '1.0.0',
+        send: () => { throw new Error('Unexpected real send'); },
+        close: (...args: unknown[]) => { closeCalls.push(args); },
+      });
+      const options = { force: true };
+      transport.close(options);
+      testMock.mock.setMockedClose(false);
+      transport.close(options);
+      transport.close();
+      expect(closeCalls).to.deep.equal([[options], []]);
+      expect(testMock.mock.getCloseCallCount()).to.equal(3);
+    });
+
     it('should restore mocked close behavior on reset', () => {
       const testMock = mocked.getMockFor(nodemailer);
       let realCloseCalls = 0;

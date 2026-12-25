@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import https from 'node:https';
 import { mock as nodeMock } from 'node:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { getMockFor } from '../../dist/nodemailer-mock.js';
 
 const seed = Number(process.env.FC_SEED ?? 20261214);

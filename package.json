@@ -1,6 +1,6 @@
 {
   "name": "nodemailer-mock",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "description": "Easy as pie nodemailer mock for unit testing your Node.js applications.",
   "repository": {
     "type": "git",
@@ -21,7 +21,7 @@
   ],
   "author": "Justin Silver",
   "license": "MIT",
-  "packageManager": "pnpm@12.29.0",
+  "packageManager": "pnpm@12.30.1",
   "bugs": {
     "url": "https://github.com/0xdoublesharp/nodemailer-mock/issues"
   },
@@ -75,7 +75,7 @@
     "debug": "^4.4.3"
   },
   "peerDependencies": {
-    "nodemailer": "^6.x || ^7.x || ^8.x || ^9.x || ^10.x"
+    "nodemailer": "^6.x || ^7.x || ^8.x || ^9.x || ^10.x || ^11.x"
   },
   "devDependencies": {
     "@0xdoublesharp/doublcov": "0.4.6",
@@ -87,15 +87,15 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.8",
     "@types/nodemailer": "^8.0.2",
-    "@typescript-eslint/eslint-plugin": "^8.75.0",
-    "@typescript-eslint/parser": "^8.75.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "chai": "^6.3.0",
     "eslint": "^10.17.0",
-    "fast-check": "^4.11.0",
+    "fast-check": "^5.0.1",
     "jest": "^30.5.2",
-    "knip": "^6.55.0",
+    "knip": "^6.58.0",
     "mocha": "^12.0.3",
-    "nodemailer": "~10.6.6",
+    "nodemailer": "~11.1.0",
     "nyc": "^18.0.0",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",

@@ -101,8 +101,8 @@ example. Keep the seed, run count, and example when reporting a failure.
 
 `test:package` builds an archive and tests fresh CommonJS/ESM runtime and
 TypeScript consumers using the installed development Nodemailer version.
-It also compares MIME bytes, JSON, envelopes, and message IDs with Nodemailer's
-offline transports. Pass an exact supported version to check another baseline,
+It also compares MIME bytes, JSON, envelopes, message IDs, and refused addresses
+with Nodemailer's offline transports. Pass an exact supported version to check another baseline,
 for example
 `pnpm run test:package 6.10.1`. Consumer installs use temporary directories and
 enforce the release-age policy. They do not rewrite the repository lockfile.
@@ -110,8 +110,8 @@ To create an archive after building, run `node scripts/pack.mjs <destination-dir
 this supports both ordinary and symlinked `dist/` directories.
 
 CI also runs package consumers on Node.js 22 and 24 with Nodemailer 6.10.1,
-7.0.13, 8.0.11, 9.1.1, 10.0.9, and 10.6.6. For compatibility or packaging changes,
-run the final-version package checks in the [release guide](docs/RELEASING.md).
+7.0.13, 8.0.11, 9.1.1, 10.0.9, 10.6.11, and 11.1.0. For compatibility or packaging
+changes, run the final-version package checks in the [release guide](docs/RELEASING.md).
 
 ### Check a change against the models
 

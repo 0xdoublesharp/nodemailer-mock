@@ -28,6 +28,12 @@ const mutations = [
     'pool', 'suppresses obsolete idle events'],
   ['lib/attachments', 'fixture?.url !== url.href', '!fixture',
     'attachment', 'renders in-place stream plugin edits'],
+  ['lib/attachments', 'attachment.filename ?? remoteFilename(source)', "url.pathname.split('/').pop()",
+    'attachment', 'derives filenames from the pathname'],
+  ['nodemailer-mock', 'callback(standIn ?? failure, info!)', 'callback(failure, info!)',
+    'runtime', 'returns a shared configured error unchanged'],
+  ['nodemailer-mock', 'active && failure !== generated ? ', 'active ? ',
+    'runtime', 'adds refused recipients to a simulated rejection'],
   ['lib/test-account', 'encodeURIComponent(msgId)', 'msgId',
     'account', 'uses one message path segment'],
 ];

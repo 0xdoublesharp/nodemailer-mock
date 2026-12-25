@@ -15,6 +15,12 @@ interface PreparedAttachments {
   fixtures: Map<Mail.Attachment, { url: string; content: Buffer }>;
 }
 
+/** Name a file as Nodemailer does, from the URL as written. Leave out its host, credentials, query and fragment. */
+function remoteFilename(source: string): string | undefined {
+  const path = source.trim().replace(/^[^:]*:[\\/]*[^\\/?#]*/, '').replace(/[?#][^]*$/, '');
+  return path.split(/[\\/]/).pop() || undefined;
+}
+
 /** Isolate content used for rendering from the attachment options recorded by the mock. */
 export class MockAttachments {
   private readonly prepared = new WeakMap<object, PreparedAttachments>();
@@ -25,9 +31,9 @@ export class MockAttachments {
     const attachments = mail.data.attachments;
     if (!attachments) return;
     const remote = attachments.flatMap((attachment) => {
-      const selected = unwrapString(attachment.path) || attachment.href;
-      const url = parseRemoteUrl(selected);
-      return url ? [{ attachment, url }] : [];
+      const source = unwrapString(attachment.path) || unwrapString(attachment.href);
+      const url = parseRemoteUrl(source);
+      return source && url ? [{ attachment, url, source }] : [];
     });
     if (!remote.length) return;
     if (mail.data.disableUrlAccess) return;
@@ -36,10 +42,10 @@ export class MockAttachments {
   }
 
   private async substitute<T>(mail: MailMessage<T>, attachments: Mail.Attachment[],
-    remote: { attachment: Mail.Attachment; url: URL }[]): Promise<void> {
+    remote: { attachment: Mail.Attachment; url: URL; source: string }[]): Promise<void> {
     const fixtures = this.prepared.get(mail)?.fixtures ?? new Map<Mail.Attachment, { url: string; content: Buffer }>();
     const replacements = new Map<Mail.Attachment, Mail.Attachment>();
-    for (const { attachment, url } of remote) {
+    for (const { attachment, url, source } of remote) {
       // Plugins may edit the original descriptor after compilation. Reuse only the bytes for the same URL.
       let fixture = fixtures.get(attachment);
       if (fixture?.url !== url.href) {
@@ -50,7 +56,7 @@ export class MockAttachments {
       }
       const replacement: Mail.Attachment = {
         ...attachment,
-        filename: attachment.filename ?? (url.pathname.split('/').pop() || undefined),
+        filename: attachment.filename ?? remoteFilename(source),
         contentType: attachment.contentType || detectMimeType(attachment.filename || url.pathname),
         content: fixture.content,
       };

@@ -114,8 +114,8 @@ access to install the selected Nodemailer version.
   trigger an assertion in its designated test. A missing test, an ambiguous
   edit, or a process failure fails the check.
 - `pnpm run test:package` installs the packed library in a fresh consumer.
-  It compares MIME bytes, JSON, message IDs, and envelopes with Nodemailer's
-  offline transports. Pass an exact version to check a specific peer, for
+  It compares MIME bytes, JSON, message IDs, envelopes, and refused addresses
+  with Nodemailer's offline transports. Pass an exact version to check a specific peer, for
   example `pnpm run test:package 6.10.1`.
 
 [CI](../.github/workflows/ci.yml) runs properties on Node.js 22 and 24 and

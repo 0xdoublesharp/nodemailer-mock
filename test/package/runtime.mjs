@@ -60,6 +60,22 @@ await new Promise((resolve, reject) => transport.sendMail({}, (error) => {
 }));
 assert.equal(instance.mock.getSentMail().length, 2);
 
+// sendMail() must return the configured object itself with every peer, even if Nodemailer cannot read or change it.
+const unreadable = Object.defineProperty(new Error('hidden'), 'message', { get() { throw new Error('getter'); } });
+for (const configured of [
+  Object.freeze(Object.assign(new Error('frozen'), { rejected: ['refused@example.com'] })),
+  unreadable,
+]) {
+  const errorMock = getMockFor(nodemailer);
+  const errorTransport = errorMock.createTransport({}, { from: 'sender@example.com' });
+  errorMock.mock.setFailResponse(configured);
+  errorMock.mock.setShouldFail(true);
+  const mail = { to: ['valid@example.com', 'refused@example.com Name'] };
+  const received = await errorTransport.sendMail(mail).then(() => undefined, (error) => error);
+  assert.ok(received === configured);
+  assert.ok(await new Promise((resolve) => errorTransport.sendMail(mail, resolve)) === configured);
+}
+
 for (const step of ['compile', 'stream']) {
   const pluginMock = getMockFor(nodemailer);
   pluginMock.mock.setUnmockedUsePlugins(true);
