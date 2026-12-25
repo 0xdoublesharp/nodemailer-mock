@@ -11,6 +11,34 @@ for 2.0.11 and 2.0.14 also include follow-up commits present in their release ta
 
 ## Unreleased
 
+## [2.4.0](https://github.com/0xdoublesharp/nodemailer-mock/compare/v2.3.3...v2.4.0) - 2026-12-25
+
+No migration is required for `nodemailer-mock`. If you also move to Nodemailer 11,
+messages with malformed addresses can start to fail. See
+[Invalid addresses](https://github.com/0xdoublesharp/nodemailer-mock#invalid-addresses).
+
+### Added
+
+- Support Nodemailer 11, including its refusal of malformed senders and
+  recipients. Results list refused recipients in `rejected` and `rejectedErrors`.
+
+### Changed
+
+- Update the development baseline to Nodemailer 11.1.0, pnpm to 12.30.1, Lean to
+  4.37.1, and refresh the test, lint, and workflow dependencies.
+- Compare refused addresses with Nodemailer across supported versions.
+
+### Fixed
+
+- Return configured errors unchanged when Nodemailer 11 refuses some recipients.
+  An error with a `rejected` list no longer collects recipients from each send.
+- Settle a send that fails with a frozen error, or with one whose `message` or
+  `rejected` getter throws.
+- Name remote attachments from the URL as written, as Nodemailer does.
+  `quarterly report.pdf` no longer becomes `quarterly%20report.pdf`.
+- Pass `close()` arguments, such as `{ force: true }`, to the underlying transport
+  when close is not mocked.
+
 ## [2.3.3](https://github.com/0xdoublesharp/nodemailer-mock/compare/v2.3.2...v2.3.3) - 2026-12-14
 
 No migration is required. The public API and supported Nodemailer versions
