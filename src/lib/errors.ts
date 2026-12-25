@@ -11,6 +11,19 @@ export function asError(value: unknown, message: string): Error {
   return new Error(message, { cause: value });
 }
 
+/**
+ * Nodemailer reads an error's message, and version 11 adds refused recipients to its rejected list.
+ * Return a stand-in when that would change a configured error or fail because the error is frozen.
+ */
+export function standInError(error: Error): Error | undefined {
+  try {
+    const { message, rejected } = error as MockSmtpError;
+    return rejected ? new Error(message, { cause: error }) : undefined;
+  } catch {
+    return new Error('Send failed', { cause: error });
+  }
+}
+
 /** User-supplied errors can expose code and command through getters that throw. */
 export function matchesSmtpError(value: unknown, code: string, command?: string): boolean {
   const error = value as MockSmtpError | null | undefined;
