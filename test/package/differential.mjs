@@ -70,4 +70,30 @@ for (const options of modes) {
   assert.deepEqual(mailer.mock.getSentMail().map(({ subject }) => subject), ['Résumé (compiled)', 'Résumé (compiled)']);
 }
 
+// Nodemailer 11 refuses malformed addresses that earlier versions repair. Match whichever peer is installed.
+const outcome = async (sending) => {
+  try {
+    const { envelope, rejected = [], rejectedErrors = [] } = await sending;
+    // Nodemailer uses false for a missing sender. The mock's typed envelope uses an empty string.
+    return { envelope: { ...envelope, from: envelope.from || '' }, rejected, errors: rejectedErrors.map(({ message, code }) => ({ message, code })) };
+  } catch ({ message, code, rejected }) {
+    return { message, code, rejected };
+  }
+};
+for (const addresses of [
+  { to: ['valid@example.test', 'refused@example.test Name'] },
+  { to: 'refused@example.test Name' },
+  { to: 'Undisclosed recipients' },
+  { to: 'Undisclosed recipients:;' },
+  { from: 'first@example.test@example.org' },
+  { to: { name: 'Name', address: 'two words@example.test' } },
+]) {
+  const mailer = getMockFor(nodemailer, { responseMode: 'realistic' });
+  const send = (owner) => outcome(sender(owner, { streamTransport: true, buffer: true })
+    .sendMail({ to: 'to@example.test', ...addresses }));
+  const expected = await send(nodemailer);
+  assert.deepEqual(await send(mailer), expected);
+  assert.equal(mailer.mock.getSentMail().length, expected.code ? 0 : 1);
+}
+
 console.log('Packaged differential checks passed against Nodemailer offline MIME and JSON transports');

@@ -37,7 +37,7 @@ jobs:
     - uses: pnpm/action-setup@v6.1.1
       with:
         run_install: false
-    - uses: actions/setup-node@v7.1.0
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version: ${{ matrix.node }}
         cache: pnpm
@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         node: [ '22', '24' ]
-        nodemailer: [ '6.10.1', '7.0.13', '8.0.11', '9.1.1', '10.0.9', '10.6.6' ]
+        nodemailer: [ '6.10.1', '7.0.13', '8.0.11', '9.1.1', '10.0.9', '10.6.11', '11.1.0' ]
     name: package/node ${{ matrix.node }}/nodemailer ${{ matrix.nodemailer }}
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +59,7 @@ jobs:
     - uses: pnpm/action-setup@v6.1.1
       with:
         run_install: false
-    - uses: actions/setup-node@v7.1.0
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version: ${{ matrix.node }}
         cache: pnpm
@@ -75,7 +75,7 @@ jobs:
     - uses: pnpm/action-setup@v6.1.1
       with:
         run_install: false
-    - uses: actions/setup-node@v7.1.0
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version: '22'
         cache: pnpm
@@ -103,7 +103,7 @@ jobs:
         name: lcov
         path: coverage
     - name: Upload LCOV to Codecov
-      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
       with:
         use_oidc: true
         files: ./coverage/lcov.info
